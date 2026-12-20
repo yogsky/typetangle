@@ -54,7 +54,7 @@ Hover a prop and its problem leads. The rest of the element's problems follow, o
 
 | Setting | Default | What it does |
 |---|---|---|
-| `typetangle.inline` | on | Short summary at the end of an explained error line |
+| `typetangle.inline` | off | Short summary at the end of an explained error line |
 | `typetangle.codeLens` | off | A CodeLens above each explained error |
 
 ## Good to know

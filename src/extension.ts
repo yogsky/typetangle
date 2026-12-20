@@ -72,7 +72,7 @@ export function activate(context: vscode.ExtensionContext) {
       return;
     }
     const list = results.get(editor.document.uri.toString()) ?? [];
-    const decorations: vscode.DecorationOptions[] = config().get<boolean>("inline", true)
+    const decorations: vscode.DecorationOptions[] = config().get<boolean>("inline", false)
       ? list.map((e) => {
           const line = editor.document.lineAt(editor.document.positionAt(e.start).line);
           return {

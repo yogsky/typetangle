@@ -38,7 +38,7 @@ export function scene(file: string, which: number, opts: { hover: boolean; out: 
       const n = from + i;
       let body = highlight(l);
       if (n === sf) {
-        body = `${highlight(l.slice(0, col0))}<span class="sq">${highlight(l.slice(col0, col1))}</span>${highlight(l.slice(col1))}<span class="ghost">   ◂ ${esc(inlineText(e))}</span>`;
+        body = `${highlight(l.slice(0, col0))}<span class="sq">${highlight(l.slice(col0, col1))}</span>${highlight(l.slice(col1))}`;
       }
       const lens = n === sf ? `<div class="lens"><span class="ln"></span><a>🔍 TypeTangle: ${headline(e)}</a></div>` : "";
       return `${lens}<div class="row${n === sf ? " err" : ""}"><span class="ln">${n + 1}</span><span class="code">${body || "&nbsp;"}</span></div>`;

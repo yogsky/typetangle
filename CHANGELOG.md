@@ -6,7 +6,7 @@ First public version.
 
 - Hover that lists every missing or mismatched property, grouped by parent, with the property under the cursor first.
 - Bottom panel with Actual and Expected columns, colored types and a stacked layout for narrow panels.
-- End-of-line summary, optional CodeLens, copy report, report a problem.
+- Optional end-of-line summary (off by default), optional CodeLens, copy report, report a problem.
 - Union members are matched by their discriminant, with the closest member named.
 - Handles deeply nested and recursive types, with a work budget so the editor never stalls.
 - Notes when a project uses a different TypeScript version than the bundled one.

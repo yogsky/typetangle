@@ -167,7 +167,7 @@ window.setState = function (s) {
     const isErr = idx === D.errIdx;
     let body;
     if (isErr) {
-      body = hl(l.slice(0, D.col0)) + `<span class="sq">${hl(l.slice(D.col0, D.col1))}</span>` + hl(l.slice(D.col1)) + (withTT ? `<span class="ghost">◂ ${esc(D.ghost)}</span>` : "");
+      body = hl(l.slice(0, D.col0)) + `<span class="sq">${hl(l.slice(D.col0, D.col1))}</span>` + hl(l.slice(D.col1));
       if (withTT) html += `<div class="lens"><span></span>🔍 TypeTangle: ${esc(D.headline)}</div>`;
     } else body = hl(l);
     const m = marked[idx];

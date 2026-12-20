@@ -90,7 +90,7 @@
       "properties": {
         "typetangle.inline": {
           "type": "boolean",
-          "default": true,
+          "default": false,
           "description": "Show a short summary at the end of each explained error line."
         },
         "typetangle.codeLens": {
