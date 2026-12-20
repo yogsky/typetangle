@@ -1,0 +1,1 @@
+{"compilerOptions":{"strict":true,"jsx":"react-jsx","module":"esnext","moduleResolution":"node","target":"es2022","skipLibCheck":true,"esModuleInterop":true,"noEmit":true,"types":[],"lib":["es2022","dom"]},"include":["*.ts","*.tsx"]}

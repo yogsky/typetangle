@@ -1,0 +1,7 @@
+{
+  "name": "typetangle-examples",
+  "private": true,
+  "description": "Open this folder in VS Code (with the TypeTangle extension) to see it on realistic errors.",
+  "dependencies": { "react": "^19.0.0", "react-hook-form": "^7.54.0", "zod": "^4.0.0" },
+  "devDependencies": { "@types/react": "^19.0.0", "typescript": "^5.9.0" }
+}

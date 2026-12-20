@@ -1,0 +1,1 @@
+{"name":"r11","private":true,"dependencies":{"@tanstack/query-core":"5.108.7","@tanstack/vue-query":"5.108.7","vue":"3.5.47"}}
