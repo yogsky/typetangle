@@ -109,7 +109,11 @@
     "assignability",
     "react",
     "zod",
-    "hover"
+    "hover",
+    "vscode-extension",
+    "developer-tools",
+    "type-checking",
+    "typescript-errors"
   ],
   "icon": "media/icon.png",
   "license": "MIT",

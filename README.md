@@ -1,6 +1,13 @@
-# TypeTangle
+<p align="center">
+  <img src="media/banner.png" alt="TypeTangle: Untangle your type errors." width="100%">
+</p>
 
-**Untangle your type errors.**
+<p align="center">
+  <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-19E3FF?style=flat-square&labelColor=03030F">
+  <img alt="VS Code extension" src="https://img.shields.io/badge/VS%20Code-extension-B44CFF?style=flat-square&labelColor=03030F">
+  <img alt="Works with TypeScript and React" src="https://img.shields.io/badge/works%20with-TypeScript%20%26%20React-19E3FF?style=flat-square&labelColor=03030F">
+  <img alt="PRs welcome" src="https://img.shields.io/badge/PRs-welcome-B44CFF?style=flat-square&labelColor=03030F">
+</p>
 
 TypeScript tells you about one problem at a time, buried in a nested chain. TypeTangle shows **every** missing or mismatched property when a big type is rejected, right where you hover the error.
 
