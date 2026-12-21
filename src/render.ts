@@ -17,6 +17,15 @@ const KIND_ICON_NAME: Record<Issue["kind"], keyof typeof ICON_PATH> = {
 };
 export const iconSvg = (kind: Issue["kind"]) =>
   `<svg class="ic" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="${ICON_PATH[KIND_ICON_NAME[kind]]}"/></svg>`;
+/** `string | null` says "null", `string | undefined` says "undefined" (never one for the other). */
+export function nullishWord(i: Issue): string {
+  const a = i.actual ?? "";
+  const hasNull = /\bnull\b/.test(a);
+  const hasUndef = /\bundefined\b|\bvoid\b/.test(a);
+  return hasNull && hasUndef ? "null or undefined" : hasNull ? "null" : "undefined";
+}
+export const kindText = (i: Issue) => (i.kind === "maybe-undefined" ? `Possibly ${nullishWord(i).replace(" or undefined", "/undefined")}` : KIND_TEXT[i.kind]);
+
 export const KIND_TEXT: Record<Issue["kind"], string> = {
   missing: "Missing",
   "wrong-type": "Type mismatch",
@@ -35,6 +44,19 @@ const KIND_INLINE: Record<Issue["kind"], string> = {
 
 export function plural(n: number, word: string) {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
+}
+
+/** TypeScript's own message is a wall: a chain of "Types of property ... are incompatible" lines, or just very long. */
+const isWall = (native: string) => native.split("\n").length >= 3 || native.length > 240;
+
+/**
+ * Whether TypeTangle adds anything over TypeScript's own message. One plain difference is just TypeScript's
+ * sentence again, so stay quiet unless there are several, TypeScript itself gave up ("... and 12 more"),
+ * or it buried even one difference under a wall of text (then the exact path is the whole point).
+ */
+export function worthShowing(e: Explained, minDifferences = 2): boolean {
+  const { issues, truncated } = e.result;
+  return issues.length >= minDifferences || !!truncated || /\band \d+ more\b/.test(e.native) || isWall(e.native);
 }
 
 export function headline(e: Explained) {
@@ -134,10 +156,17 @@ export function clipPath(p: string, max = 56): string {
   if (p.length <= max) return p;
   const segs = p.split(".");
   if (segs.length === 1) return midClip(p, max); // a single long name: keep both ends
-  let from = 1;
-  // drop leading segments (keeping at least the last two) until it fits, so words are never cut in half
-  while (from < segs.length - 2 && 2 + segs.slice(from).join(".").length > max) from++;
-  const out = `….${segs.slice(from).join(".")}`;
+  const head = segs[0]!;
+  const leaf = segs[segs.length - 1]!;
+  if (segs.length === 2) return `${midClip(head, Math.max(8, max - leaf.length - 1))}.${leaf}`; // nothing to elide but the parent's own name
+  // 1. Keep the top-level key (it names the cluster) and as many trailing segments as fit; the middle becomes "…".
+  let from = segs.length - 1;
+  while (from > 1 && head.length + 3 + segs.slice(from - 1).join(".").length <= max) from--;
+  if (head.length + 3 + leaf.length <= max) return `${head}.….${segs.slice(from).join(".")}`;
+  // 2. The top-level key is itself too long: start with "…" and keep the trailing whole segments.
+  from = segs.length - 1;
+  while (from > 0 && 1 + segs.slice(from - 1).join(".").length <= max) from--;
+  const out = `…${segs.slice(from).join(".")}`;
   return out.length > max ? `…${out.slice(-(max - 1))}` : out;
 }
 
@@ -188,7 +217,7 @@ function hoverDetail(i: Issue): string {
     case "rename":
       return `possible rename: ${i.target ? `[${code(i.expected)}](${gotoUri(i.target)} "Go to the expected property")` : code(i.expected)} (${code(i.actual ?? "?")})`;
     case "maybe-undefined":
-      return `may be \`undefined\`, expected ${code(i.expected)}${typeLink}${note}`;
+      return `may be \`${nullishWord(i)}\`, expected ${code(i.expected)}${typeLink}${note}`;
     case "unknown-prop":
       return `${i.expected === "{…}" ? "is not expected here" : `is not a property of ${code(i.expected)}`}${note}`;
     default:
@@ -201,8 +230,11 @@ function hoverRow(i: Issue, label: string, indent: string): string {
   const g = GLYPH[i.kind];
   const mark = `<span style="color:${g.color};">${g.ch}</span>`;
   const go = i.source ?? i.target;
-  const text = `**${mdEsc(label)}**`;
-  const where = go ? `[${text}](${gotoUri(go)} "Go to the property")` : text;
+  // Full path from the root, with the shared prefix muted and the property itself in bold.
+  const split = /^(.*\.)([^.]+)$/.exec(label);
+  const prefix = split ? `<span style="color:var(--vscode-descriptionForeground,#8b8b8b);">${mdEsc(split[1]!)}</span>` : "";
+  const text = `**${mdEsc(split ? split[2]! : label)}**`;
+  const where = prefix + (go ? `[${text}](${gotoUri(go)} "Go to the property")` : text);
   const long = label.length + plainDetail(i).length > 60 || paramOf(i) !== undefined || i.kind === "rename";
   return `${indent}${mark} ${where}${long ? `  \n${indent}${INDENT}` : " "}${hoverDetail(i)}`;
 }
@@ -220,37 +252,15 @@ export function groupIssues(issues: Issue[]): Map<string, Issue[]> {
   return groups;
 }
 
-function hoverRows(issues: Issue[]): string[] {
+function hoverRows(issues: Issue[], rootLabel?: string): string[] {
   const out: string[] = [];
-  for (const [key, list] of groupIssues(issues)) {
-    if (list.length === 1) {
-      out.push(hoverRow(list[0]!, clipPath(displayPath(list[0]!), 56), ""));
-      continue;
-    }
-    const pgo = list[0]!.parent?.source ?? list[0]!.parent?.target;
-    const heading = `**${mdEsc(midClip(key, 60))}**`;
-    out.push(`<span style="color:var(--vscode-descriptionForeground);">▸</span> ${pgo ? `[${heading}](${gotoUri(pgo)} "Go to the property")` : heading}`);
-    for (const i of list) {
-      const rest = displayPath(i).slice(key.length + 1);
-      out.push(hoverRow(i, rest ? clipPath(rest, 44) : "(itself)", INDENT));
-    }
-  }
+  if (rootLabel && issues.length > 1) out.push(`**${mdEsc(midClip(rootLabel, 60))}**`);
+  // One flat list of full paths from the root; problems under the same top-level property stay adjacent.
+  for (const list of groupIssues(issues).values()) for (const i of list) out.push(hoverRow(i, clipPath(displayPath(i), 56), ""));
   return out;
 }
 
 const MAX_HOVER_ROWS = 10;
-const MAX_OTHER_ROWS = 4;
-
-/** A one-line, low-key row for problems that are not under the cursor. */
-function compactRow(i: Issue): string {
-  const g = GLYPH[i.kind];
-  const go = i.source ?? i.target;
-  const path = mdEsc(clipPath(displayPath(i), 40));
-  const where = go ? `[${path}](${gotoUri(go)} "Go to the property")` : path;
-  const what =
-    paramOf(i) ? "callback parameter type differs" : i.kind === "wrong-type" ? `${code(i.actual ?? "?")} → ${code(i.expected)}` : i.kind === "missing" ? "missing" : i.kind === "maybe-undefined" ? "may be undefined" : i.kind === "rename" ? "possible rename" : "not expected here";
-  return `<span style="color:${g.color};">${g.ch}</span> ${where} <span style="color:var(--vscode-descriptionForeground);">${what}</span>`;
-}
 
 /** Markdown for the hover (needs supportHtml; the command link needs isTrusted for typetangle.showPanel). */
 export function hoverMarkdown(e: Explained, offset?: number): string {
@@ -267,29 +277,27 @@ export function hoverMarkdown(e: Explained, offset?: number): string {
 
 function hoverMarkdownBody(e: Explained, offset?: number): string {
   const issues = e.result.issues;
-  // Hovering a specific property: its problem(s) lead, the rest of the error follows quietly.
-  const focus = offset === undefined ? [] : issues.filter((i) => i.source && i.source.file === e.fileName && offset >= i.source.start && offset <= (i.source.end ?? i.source.start));
-  const focused = focus.length > 0 && focus.length < issues.length;
-  const others = focused ? issues.filter((i) => !focus.includes(i)) : [];
-  const shown = focused ? [] : issues.slice(0, MAX_HOVER_ROWS);
-  const shownOthers = others.slice(0, MAX_OTHER_ROWS);
-  const more = focused ? others.length - shownOthers.length : issues.length - shown.length;
-  const body = focused
-    ? [
-        focus.map((i) => hoverRow(i, clipPath(displayPath(i), 56), "")).join("  \n"),
-        "",
-        "---",
-        `_Also in this error (${others.length})_`,
-        "",
-        shownOthers.map(compactRow).join("  \n"),
-      ].join("\n")
-    : hoverRows(shown).join("  \n");
+  // Only when TypeScript already split the error into one squiggle per problem does the cursor pick a problem out of the list.
+  // A single error is one squiggle: hovering it is about all of it, wherever inside it the cursor happens to be.
+  // The problem(s) whose property contains the cursor; the innermost property wins (hovering `port` inside `server` is about `port`).
+  const inScope = offset === undefined ? [] : issues.filter((i) => i.scope && offset >= i.scope.start && offset <= i.scope.end);
+  const tightest = Math.min(...inScope.map((i) => i.scope!.end - i.scope!.start));
+  const byName = offset === undefined ? [] : issues.filter((i) => i.source && i.source.file === e.fileName && offset >= i.source.start && offset <= (i.source.end ?? i.source.start));
+  const focus = inScope.length ? inScope.filter((i) => i.scope!.end - i.scope!.start === tightest) : byName;
+  const scoped = e.ranges.length > 1 && focus.length > 0 && focus.length < issues.length;
+  const shown = issues.slice(0, MAX_HOVER_ROWS);
+  const more = issues.length - shown.length;
+  // TypeScript's own message already covers the squiggle under the cursor; what it cannot say is what else is wrong nearby.
+  const otherPaths = issues.filter((i) => !focus.includes(i));
+  const alsoLine = `Also wrong: ${otherPaths.slice(0, 6).map((i) => `\`${clipPath(displayPath(i), 28)}\``).join(" · ")}${otherPaths.length > 6 ? ` · +${otherPaths.length - 6} more` : ""}`;
+  const rootName = e.rootLabel?.split(":")[0];
+  const body = scoped ? alsoLine : hoverRows(shown, e.rootLabel).join("  \n");
   return [
-    `**TypeTangle** · ${headline(e)} · [Copy report](command:typetangle.copyReport?${encodeURIComponent(JSON.stringify([e.fileName, e.start]))} "Copy a plain-text report for a PR, Slack or an AI assistant") · [Report a problem](command:typetangle.reportIssue?${encodeURIComponent(JSON.stringify([e.fileName, e.start]))} "Open a pre-filled issue. Nothing is sent until you submit it")`,
+    `**TypeTangle** · ${scoped ? `${plural(issues.length, "difference")}${rootName ? ` in \`${rootName}\`` : ""}` : headline(e)} · [Copy report](command:typetangle.copyReport?${encodeURIComponent(JSON.stringify([e.fileName, e.start]))} "Copy a plain-text report for a PR, Slack or an AI assistant") · [Report a problem](command:typetangle.reportIssue?${encodeURIComponent(JSON.stringify([e.fileName, e.start]))} "Open a pre-filled issue. Nothing is sent until you submit it")`,
     ...(sharedHoverNote ? [`_${sharedHoverNote.replace(/[_*]/g, "")}_`] : []),
     "",
     body,
-    ...(more > 0 || e.result.truncated ? ["", `_+${more}${e.result.truncated ? "+" : ""} more_ · [Open all in the TypeTangle panel](command:typetangle.showPanel)`] : []),
+    ...(scoped ? ["", "[Open all in the TypeTangle panel](command:typetangle.showPanel)"] : more > 0 || e.result.truncated ? ["", `_+${more}${e.result.truncated ? "+" : ""} more_ · [Open all in the TypeTangle panel](command:typetangle.showPanel)`] : []),
     ...(e.overloaded ? ["", "_Overloaded call: compared against one overload._"] : []),
     ...(e.result.incomplete ? ["", "_⚠ Analysis incomplete - the structure is deeper or larger than TypeTangle walks, so some problems may be missing._"] : []),
   ].join("\n");
@@ -313,6 +321,8 @@ export interface PanelItem {
   codeLine: string;
   active: boolean;
   index: number;
+  /** 1-based line of a source location in the explained file, so rows can say where they really are */
+  lineAt?: (loc: Loc) => number;
 }
 
 const TYPE_TOKEN = /"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`|\b(?:string|number|boolean|bigint|symbol|undefined|null|true|false)\b|-?\b\d+(?:\.\d+)?\b/g;
@@ -340,12 +350,22 @@ function pathHtml(label: string): string {
 /** Body of the panel webview. Uses VS Code theme variables, with dark fallbacks for standalone previews. */
 export function panelHtml(items: PanelItem[], fileLabel: string): string {
   const cards = items
-    .map(({ explained: e, codeLine, active, index }) => {
+    .map(({ explained: e, codeLine, active, index, lineAt }) => {
       const link = (loc: Loc | undefined, text: string, cls = "goto") =>
         loc ? `<a class="${cls}" data-file="${html(loc.file)}" data-start="${loc.start}" title="Go to source">${text}</a>` : text;
       const notes = new Set(e.result.issues.map((i) => noteOf(i) ?? ""));
       const shared = notes.size === 1 && [...notes][0] ? [...notes][0]! : undefined; // the same note on every row is said once
-      const row = (i: Issue, label: string, indent: boolean) => {
+      const lineOfIssue = (i: Issue) => {
+        const loc = i.source ?? i.parent?.source;
+        return loc && lineAt && loc.file === e.fileName ? lineAt(loc) : undefined;
+      };
+      const allLines = e.result.issues.map(lineOfIssue).filter((n): n is number => n !== undefined);
+      const lo = Math.min(e.line, ...allLines);
+      const hi = Math.max(e.line, ...allLines);
+      const multi = hi > lo; // problems live on different lines: say so per row
+      const row = (i: Issue, label: string) => {
+        const at = multi ? lineOfIssue(i) : undefined;
+        const where = at !== undefined ? `<span class="rl">L${at}</span>` : "";
         const go = i.source ?? i.target;
         const param = paramOf(i);
         const typeLink = i.source && i.target && !sameLoc(i.source, i.target) ? ` ${link(i.target, "⤴", "goto type")}` : "";
@@ -359,29 +379,38 @@ export function panelHtml(items: PanelItem[], fileLabel: string): string {
         } else if (i.kind === "unknown-prop") {
           cells = `<td class="span" colspan="2">${i.expected === "{…}" ? "not expected here" : `not a property of ${plain(i.expected)}`}${note}</td>`;
         } else {
-          const actual = i.kind === "missing" ? `<span class="dim">-</span>` : code(i.actual ?? "");
-          const expected = param ? `${plain(`(${param.name}: `)}${code(i.expected)}${plain(")")} <span class="dim">parameter</span>` : code(i.expected);
+          // A callback's parameter is contravariant: what you wrote (`(event: string)`) is the actual side, and what the caller
+          // passes in (`MouseEvent`) is what it should accept. The engine's expected/actual follow the comparison direction, so swap here.
+          const actual = i.kind === "missing" ? `<span class="dim">-</span>` : param ? `${plain(`(${param.name}: `)}${code(i.expected)}${plain(")")} <span class="dim">parameter</span>` : code(i.actual ?? "");
+          const expected = param ? code(i.actual ?? "") : code(i.expected);
           cells = `<td class="act" data-l="actual">${actual}</td><td class="exp" data-l="expected">${expected}${typeLink}${note}</td>`;
         }
         void spans;
-        return `<tr class="k-${i.kind}"><td class="kind"><span class="kd">${iconSvg(i.kind)}${KIND_TEXT[i.kind]}</span></td><td class="path${indent ? " indent" : ""}" title="${html(displayPath(i))}">${link(go, pathHtml(label))}</td>${cells}</tr>`;
+        return `<tr class="k-${i.kind}"><td class="kind"><span class="kd">${iconSvg(i.kind)}${kindText(i)}</span></td><td class="path" title="${html(displayPath(i))}">${link(go, pathHtml(label))}${where}</td>${cells}</tr>`;
       };
-      const rows = [...groupIssues(e.result.issues)]
-        .map(([key, list]) =>
-          list.length === 1
-            ? row(list[0]!, midClip(collapseRuns(displayPath(list[0]!)), 64), false)
-            : `<tr class="grp"><td colspan="4" title="${html(key)}">▾ ${link(list[0]!.parent?.source ?? list[0]!.parent?.target, html(midClip(key, 64)))}</td></tr>` +
-              list.map((i) => row(i, collapseRuns(displayPath(i).slice(key.length + 1)) || "(itself)", true)).join(""),
-        )
-        .join("");
+      const rooted = !!e.rootLabel && e.result.issues.length > 1;
+      // One flat list of full paths from the root; problems under the same top-level property sit together, with a firmer line between clusters.
+      let prevKey: string | undefined;
+      const rows =
+        (rooted ? `<tr class="root"><td colspan="4" title="${html(e.rootLabel!)}">${html(midClip(e.rootLabel!, 64))}</td></tr>` : "") +
+        [...groupIssues(e.result.issues).values()]
+          .flat()
+          .map((i) => {
+            const key = topKey(i);
+            const r = row(i, clipPath(displayPath(i), 48));
+            const boundary = prevKey !== undefined && key !== prevKey;
+            prevKey = key;
+            return boundary ? r.replace('<tr class="', '<tr class="cl ') : r;
+          })
+          .join("");
       return `<section class="card${active ? " active" : ""}" data-index="${index}">
-  <header><a class="jump" data-index="${index}">line ${e.line}</a><code class="src">${html(codeLine.trim().slice(0, 90))}</code><span class="count">${headline(e)}</span></header>
+  <header><a class="jump" data-index="${index}">${multi ? `lines ${lo}-${hi}` : `line ${e.line}`}</a><code class="src">${e.ranges.length > 1 ? `TypeScript reports ${e.ranges.length} separate errors here` : html(codeLine.trim().slice(0, 90))}</code><span class="count">${headline(e)}</span></header>
   <table><thead><tr><th></th><th>Property</th><th>Actual</th><th>Expected</th></tr></thead>${rows}</table>
   <footer>${[shared ?? "", matchedPhrase(e.result.matched), e.overloaded ? "overloaded call, compared against one overload" : ""].filter(Boolean).join(" · ")}<details><summary>Original diagnostic</summary><pre>${html(e.native.split("\n").slice(0, 6).join("\n"))}</pre></details></footer>
 </section>`;
     })
     .join("\n");
-  const empty = `<p class="empty">No type errors that TypeTangle can explain in <b>${html(fileLabel)}</b> 🎉</p>`;
+  const empty = `<p class="empty">Nothing to untangle in <b>${html(fileLabel)}</b> 🎉</p>`;
   return `<style>
 :root{--bg:var(--vscode-panel-background,#1e1e1e);--fg:var(--vscode-foreground,#ccc);--dim:var(--vscode-descriptionForeground,#8b8b8b);--line:var(--vscode-panel-border,#383838);--card:var(--vscode-editor-background,#1f1f1f);--err:var(--vscode-editorError-foreground,#f14c4c);--warn:var(--vscode-editorWarning-foreground,#cca700);--info:var(--vscode-textLink-foreground,#4daafc);--mono:var(--vscode-editor-font-family,Menlo,Consolas,monospace)}
 body{background:var(--bg);color:var(--fg);font:13px/1.5 var(--vscode-font-family,system-ui,sans-serif);margin:0;padding:10px 14px}
@@ -391,6 +420,7 @@ h2{font-size:12px;font-weight:600;color:var(--dim);margin:0 0 10px}
 header{display:flex;gap:10px;align-items:center;padding:7px 10px;border-bottom:1px solid var(--line)}
 .jump{color:var(--info);cursor:pointer;font-family:var(--mono);font-size:12px}
 .src{flex:1;color:var(--dim);font-family:var(--mono);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rl{color:var(--dim);font-size:11px;font-weight:400;margin-left:8px}
 .count{font-weight:600;color:var(--err);white-space:nowrap}
 table{border-collapse:collapse;width:100%;table-layout:auto}
 td{padding:5px 10px;vertical-align:top;min-width:0;border-bottom:1px solid color-mix(in srgb,var(--line) 50%,transparent)}
@@ -403,17 +433,16 @@ tr:last-child td{border-bottom:0}
 th{font-size:11px;font-weight:500;color:var(--dim);text-align:left;padding:4px 10px;border-bottom:1px solid var(--line)}
 .act{width:22%;padding-right:14px}.dim{color:var(--dim)}
 td.span{color:var(--fg)}
-.path.indent{padding-left:26px}
-tr.grp td{padding:5px 10px 2px;font-family:var(--mono);font-size:12px;font-weight:600;color:var(--fg);border-bottom:0}
+tr.root td{padding:7px 10px 6px;font-family:var(--mono);font-size:12px;font-weight:700;color:var(--fg);border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--info) 12%,transparent)}
+tr.cl{border-top:1px solid color-mix(in srgb,var(--fg) 30%,transparent)}
 
 @container (max-width:640px){
   thead{display:none}
   tr{display:grid;grid-template-columns:118px 1fr 1fr;column-gap:4px}
-  tr.grp{display:block}
+  tr.root{display:block}
   td{border-bottom:0;padding:3px 10px}
   .kind{grid-column:1;grid-row:1}
   .path{grid-column:2 / 4;grid-row:1;width:auto;max-width:none;padding-right:10px}
-  .path.indent{padding-left:10px}
   .act{grid-column:2;grid-row:2;width:auto;padding-top:0;padding-bottom:6px}
   .exp{grid-column:3;grid-row:2;padding-top:0;padding-bottom:6px}
   td.span{grid-column:2 / 4;grid-row:2;padding-top:0;padding-bottom:6px}

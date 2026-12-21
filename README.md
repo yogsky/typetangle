@@ -19,7 +19,7 @@ TypeScript tells you about one problem at a time, buried in a nested chain. Type
 
 ### A response that does not match the type
 
-TypeScript names one problem. TypeTangle lists all of them, grouped by where they live, and each name jumps to the source.
+TypeScript names one problem. TypeTangle lists all of them as a flat list of full paths from the root (`customer.address.zip`), keeps problems under the same top-level property together, and each name jumps to the source. Long paths keep the top-level key and the tail, and the full path is in the tooltip.
 
 ![API response versus the expected type](media/ui-hover.png)
 
@@ -54,6 +54,7 @@ Hover a prop and its problem leads. The rest of the element's problems follow, o
 
 | Setting | Default | What it does |
 |---|---|---|
+| `typetangle.minDifferences` | 2 | Stay quiet on simple errors: explain only when there are at least this many differences, or TypeScript cut its own message short. `1` explains everything |
 | `typetangle.inline` | off | Short summary at the end of an explained error line |
 | `typetangle.codeLens` | off | A CodeLens above each explained error |
 

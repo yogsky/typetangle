@@ -24,6 +24,8 @@ export interface Issue {
   source?: Loc;
   /** The top-level property this problem sits under (for jumping from a group heading). */
   parent?: { source?: Loc; target?: Loc };
+  /** The whole property (name and value) in the user's code that this problem belongs to; filled in by explainAll so a hover anywhere on it finds the problem. */
+  scope?: { start: number; end: number };
 }
 
 function locOf(sym: ts.Symbol | undefined): Loc | undefined {
@@ -52,6 +54,14 @@ const NAMED_COLLAPSE_AT = 8;
 const MAX_ISSUES = 60;
 
 const PLAIN_ID = /^[A-Za-z_$][\w$]*$/;
+/** Symbol-keyed members carry an internal name like `__@sym@208`; show them the way they are written in the code. */
+function symbolLabel(sym: ts.Symbol): string | undefined {
+  if (!sym.name.startsWith("__@")) return undefined;
+  const decl = (sym.valueDeclaration ?? sym.declarations?.[0]) as { name?: ts.Node } | undefined;
+  if (decl?.name && ts.isComputedPropertyName(decl.name)) return `[${decl.name.expression.getText()}]`;
+  const m = /^__@(\w+)@\d+$/.exec(sym.name);
+  return m ? `[Symbol.${m[1]}]` : undefined;
+}
 const join = (path: string, name: string) =>
   PLAIN_ID.test(name) ? (path ? `${path}.${name}` : name) : `${path}[${JSON.stringify(name)}]`;
 
@@ -237,6 +247,10 @@ export class TypeDiffer {
     return !!decls?.length && decls.every((d) => this.program.isSourceFileDefaultLibrary(d.getSourceFile()));
   }
 
+  private isTuple(t: ts.Type): boolean {
+    return !!((t as ts.ObjectType).objectFlags & ts.ObjectFlags.Reference) && !!(((t as ts.TypeReference).target?.objectFlags ?? 0) & ts.ObjectFlags.Tuple);
+  }
+
   private arrayElement(t: ts.Type): ts.Type | undefined {
     const name = t.symbol?.name;
     if ((name === "Array" || name === "ReadonlyArray") && (t as ts.ObjectType).objectFlags & ts.ObjectFlags.Reference) {
@@ -263,7 +277,39 @@ export class TypeDiffer {
   }
 
   private leaf(source: ts.Type, target: ts.Type, path: string, note?: string) {
-    this.push({ path, kind: "wrong-type", expected: this.short(target), actual: this.short(source), note });
+    const lit = this.writtenLiteral(source);
+    // The value written in the code is a literal the type does not mention (`role: "admin"` inside a plain object is typed `string`).
+    // Fits the target: the object widened it, which TypeScript never says. Does not fit: show what was really written.
+    const fits = lit && this.ok(lit, target);
+    this.push({
+      path,
+      kind: "wrong-type",
+      expected: this.expectedText(target),
+      actual: lit && !fits ? this.short(lit) : this.short(source),
+      note: note ?? (fits ? `${this.short(lit)} was widened to ${this.short(source)}; use \`as const\` or annotate the object` : undefined),
+    });
+  }
+
+  /** A named union of a few literals (`Role`) is not much help alone: spell out what it allows (`Role = "admin" | "user"`). */
+  private expectedText(t: ts.Type): string {
+    const name = this.short(t);
+    if (!t.aliasSymbol || !t.isUnion() || t.types.length > 8) return name;
+    if (!t.types.every((m) => m.isLiteral() || m.flags & (ts.TypeFlags.BooleanLiteral | ts.TypeFlags.Null | ts.TypeFlags.Undefined))) return name;
+    const values = t.types.map((m) => this.short(m)).join(" | ");
+    return values === name ? name : `${name} = ${values}`;
+  }
+
+  /** The literal type of the value written for the property being compared, when its type was widened to string / number / boolean. */
+  private writtenLiteral(source: ts.Type): ts.Type | undefined {
+    if (!(source.flags & (ts.TypeFlags.String | ts.TypeFlags.Number | ts.TypeFlags.Boolean))) return undefined;
+    const sym = this.cur.s;
+    const decl = sym?.valueDeclaration;
+    if (!sym || !decl || !ts.isPropertyAssignment(decl) || this.checker.getTypeOfSymbol(sym) !== source) return undefined;
+    const init = decl.initializer;
+    const literal =
+      ts.isStringLiteralLike(init) || ts.isNumericLiteral(init) || init.kind === ts.SyntaxKind.TrueKeyword || init.kind === ts.SyntaxKind.FalseKeyword ||
+      (ts.isPrefixUnaryExpression(init) && init.operator === ts.SyntaxKind.MinusToken && ts.isNumericLiteral(init.operand));
+    return literal ? this.checker.getTypeAtLocation(init) : undefined;
   }
 
   // ------------------------------------------------------------------ walk
@@ -319,7 +365,18 @@ export class TypeDiffer {
 
     // 2. A union going in: every member has to fit; report the ones that do not.
     if (source.isUnion()) {
+      // `boolean` is `true | false` underneath; say it once instead of one row per half.
+      const halves = source.types.filter((m) => m.flags & ts.TypeFlags.BooleanLiteral);
+      const mergeBoolean = halves.length === 2 && halves.every((m) => !this.ok(m, target));
+      let booleanDone = false;
       for (const member of source.types) {
+        if (mergeBoolean && member.flags & ts.TypeFlags.BooleanLiteral) {
+          if (!booleanDone) {
+            booleanDone = true;
+            this.push({ path, kind: "wrong-type", expected: this.short(target), actual: "boolean", note: source.types.length > 2 ? "when boolean" : note });
+          }
+          continue;
+        }
         if (this.ok(member, target)) this.matched++;
         else this.diff(member, target, path, depth + 1, `when ${this.short(member)}`);
       }
@@ -363,6 +420,33 @@ export class TypeDiffer {
     //    name the type argument that differs instead of walking the generic's internals.
     const sourceElement = this.arrayElement(source);
     const targetElement = this.arrayElement(target);
+    // Tuples: compare element by element. Walking the array's methods instead buries the real problem under dozens of rows.
+    if (this.isTuple(target)) {
+      if (!this.isTuple(source)) return this.leaf(source, target, path, note);
+      const tElems = this.checker.getTypeArguments(target as ts.TypeReference);
+      const sElems = this.checker.getTypeArguments(source as ts.TypeReference);
+      const flags = ((target as ts.TypeReference).target as ts.TupleType).elementFlags;
+      const hasRest = flags.some((f) => f & (ts.ElementFlags.Rest | ts.ElementFlags.Variadic));
+      tElems.forEach((te, i) => {
+        if (flags[i]! & (ts.ElementFlags.Rest | ts.ElementFlags.Variadic)) return;
+        const se = sElems[i];
+        if (!se) {
+          if (!(flags[i]! & ts.ElementFlags.Optional)) this.push({ path: `${path}[${i}]`, kind: "missing", expected: this.short(te) });
+          return;
+        }
+        this.diff(se, te, `${path}[${i}]`, depth + 1);
+      });
+      if (!hasRest && sElems.length > tElems.length) {
+        this.push({ path: `${path}[${tElems.length}]`, kind: "unknown-prop", expected: this.short(target), note: `extra element, expected ${tElems.length}` });
+      }
+      if (this.issues.length === before) this.leaf(source, target, path, note);
+      return;
+    }
+    if (this.isTuple(source) && targetElement) {
+      this.checker.getTypeArguments(source as ts.TypeReference).forEach((se, i) => this.diff(se, targetElement, `${path}[${i}]`, depth + 1));
+      if (this.issues.length === before) this.leaf(source, target, path, note);
+      return;
+    }
     if (sourceElement && targetElement) {
       this.diff(sourceElement, targetElement, `${path}[]`, depth + 1);
       if (this.issues.length === before) this.leaf(source, target, path, note);
@@ -405,8 +489,8 @@ export class TypeDiffer {
       const lower = sp.name.toLowerCase();
       const pool = absent.length ? absent : known;
       const contained = pool.find((k) => k.length >= 3 && lower.length >= 3 && (lower.includes(k.toLowerCase()) || k.toLowerCase().includes(lower)));
-      const near = pool.map((k) => ({ k, d: editDistance(k.toLowerCase(), lower) })).sort((a, b) => a.d - b.d)[0];
-      const hint = contained ?? (near && near.d <= Math.max(2, Math.floor(sp.name.length / 3)) ? near.k : undefined);
+      const near = pool.filter((k) => similarNames(sp.name, k)).map((k) => ({ k, d: editDistance(k.toLowerCase(), lower) })).sort((a, b) => a.d - b.d)[0];
+      const hint = contained ?? near?.k;
       this.push({
         path: join(path, sp.name),
         kind: "unknown-prop",
@@ -474,7 +558,8 @@ export class TypeDiffer {
     for (const tp of checker.getPropertiesOfType(target)) {
       const name = tp.name;
       const sp = checker.getPropertyOfType(source, name);
-      const propPath = join(path, name);
+      const symLabel = symbolLabel(tp);
+      const propPath = symLabel ? `${path}${symLabel}` : join(path, name);
       const optional = (tp.flags & ts.SymbolFlags.Optional) !== 0;
       // Internal methods (zod's _parse, _parseSync...) restate the same data through another door; skip them.
       if (name.includes("#")) { // ES #private members never take part in structural checks by name
@@ -581,8 +666,11 @@ function finish(issues: Issue[]): Issue[] {
 /** Names that are plausibly the same property typed differently: one contains the other, or a small edit distance. */
 function similarNames(a: string, b: string): boolean {
   const x = a.toLowerCase(), y = b.toLowerCase();
+  if (x === y) return true;
   if (x.length >= 3 && y.length >= 3 && (x.includes(y) || y.includes(x))) return true;
-  return editDistance(x, y) <= Math.max(2, Math.floor(Math.max(x.length, y.length) / 3));
+  // Short names are one edit from everything (`a` / `b`, `id` / `ip`): only longer names can be "close".
+  const limit = Math.min(2, Math.floor(Math.max(x.length, y.length) / 3));
+  return limit >= 1 && editDistance(x, y) <= limit;
 }
 
 function editDistance(a: string, b: string): number {
@@ -590,6 +678,9 @@ function editDistance(a: string, b: string): number {
   for (let j = 1; j <= b.length; j++) dp[0]![j] = j;
   for (let i = 1; i <= a.length; i++)
     for (let j = 1; j <= b.length; j++)
+    {
       dp[i]![j] = Math.min(dp[i - 1]![j]! + 1, dp[i]![j - 1]! + 1, dp[i - 1]![j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) dp[i]![j] = Math.min(dp[i]![j]!, dp[i - 2]![j - 2]! + 1); // swapped neighbours count as one edit
+    }
   return dp[a.length]![b.length]!;
 }

@@ -4,7 +4,7 @@ import ts from "typescript";
 import * as vscode from "vscode";
 import { Session } from "./session.ts";
 import { formatReport, type Explained } from "./explain.ts";
-import { headline, hoverMarkdown, inlineText, panelHtml, type PanelItem } from "./render.ts";
+import { headline, hoverMarkdown, inlineText, panelHtml, worthShowing, type PanelItem } from "./render.ts";
 
 const LANGS = ["typescript", "typescriptreact"];
 
@@ -57,7 +57,8 @@ export function activate(context: vscode.ExtensionContext) {
     const t0 = Date.now();
     try {
       session.setText(doc.fileName, doc.getText());
-      results.set(doc.uri.toString(), session.explain(doc.fileName));
+      const min = config().get<number>("minDifferences", 2);
+      results.set(doc.uri.toString(), session.explain(doc.fileName).filter((e) => worthShowing(e, min)));
     } catch (err) {
       results.set(doc.uri.toString(), []);
       output.appendLine(`TypeTangle failed on ${doc.fileName}: ${(err as Error).stack ?? err}`);
@@ -83,7 +84,7 @@ export function activate(context: vscode.ExtensionContext) {
       : [];
     editor.setDecorations(inlineDeco, decorations);
     status.text = list.length ? `$(search) TypeTangle: ${list.length} explained` : `$(check) TypeTangle`;
-    status.tooltip = list.length ? "Open the TypeTangle panel" : "No type errors TypeTangle can explain in this file";
+    status.tooltip = list.length ? "Open the TypeTangle panel" : "Nothing to untangle in this file";
     status.show();
     lensEmitter.fire();
     panel.update(editor);
@@ -119,7 +120,7 @@ export function activate(context: vscode.ExtensionContext) {
       if (editor && e.document === editor.document && isTs(e.document)) refresh(editor, 500);
     }),
     vscode.workspace.onDidSaveTextDocument(() => refresh(vscode.window.activeTextEditor, 0)),
-    vscode.workspace.onDidChangeConfiguration((e) => e.affectsConfiguration("typetangle") && paint(vscode.window.activeTextEditor)),
+    vscode.workspace.onDidChangeConfiguration((e) => e.affectsConfiguration("typetangle") && (e.affectsConfiguration("typetangle.minDifferences") ? refresh(vscode.window.activeTextEditor, 0) : paint(vscode.window.activeTextEditor))),
     vscode.workspace.createFileSystemWatcher("**/tsconfig*.json").onDidChange(() => {
       session.reset();
       refresh(vscode.window.activeTextEditor, 0);
@@ -236,6 +237,7 @@ class PanelProvider implements vscode.WebviewViewProvider {
       codeLine: doc!.lineAt(doc!.positionAt(e.start).line).text,
       active: e.ranges.some((r) => cursor >= r.start && cursor <= r.start + r.length),
       index,
+      lineAt: (loc) => doc!.positionAt(loc.start).line + 1,
     }));
     const nonce = Math.random().toString(36).slice(2);
     const body = panelHtml(items, doc ? vscode.workspace.asRelativePath(doc.uri) : "no file");

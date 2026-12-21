@@ -88,6 +88,12 @@
     "configuration": {
       "title": "TypeTangle",
       "properties": {
+        "typetangle.minDifferences": {
+          "type": "number",
+          "default": 2,
+          "minimum": 1,
+          "description": "Only explain an error when it has at least this many differences. 1 explains every error, even simple ones."
+        },
         "typetangle.inline": {
           "type": "boolean",
           "default": false,
@@ -108,7 +114,6 @@
     "diff",
     "assignability",
     "react",
-    "zod",
     "hover",
     "vscode-extension",
     "developer-tools",

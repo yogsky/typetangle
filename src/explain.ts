@@ -1,7 +1,7 @@
 import path from "node:path";
 import ts from "typescript";
 import { TypeDiffer, type DiffResult, type Issue } from "./diff.ts";
-import { displayPath, matchedPhrase, noteOf, plainDetail } from "./render.ts";
+import { displayPath, kindText, matchedPhrase, noteOf, plainDetail } from "./render.ts";
 
 const root = () => path.resolve(import.meta.dirname, "..");
 
@@ -48,7 +48,32 @@ export interface Explained {
   code: number;
   /** TS2769: the call is overloaded, so the comparison is against whichever overload TypeScript picked to report. */
   overloaded: boolean;
+  /** What the problems hang off, when it has a name: `settings: Settings` for a declaration, `<Button>` for a JSX element. */
+  rootLabel?: string;
   result: DiffResult;
+}
+
+/** The enclosing property (`key: value`) or JSX attribute of a location in this file, so a problem can be found from anywhere on it. */
+function scopeOf(sf: ts.SourceFile, loc: { file: string; start: number } | undefined): { start: number; end: number } | undefined {
+  if (!loc || loc.file !== sf.fileName) return undefined;
+  let deepest: ts.Node | undefined;
+  const visit = (n: ts.Node) => {
+    if (n.getStart(sf) <= loc.start && loc.start < n.getEnd()) {
+      deepest = n;
+      ts.forEachChild(n, visit);
+    }
+  };
+  visit(sf);
+  let n = deepest;
+  while (n && !(ts.isPropertyAssignment(n) || ts.isShorthandPropertyAssignment(n) || ts.isJsxAttribute(n))) n = n.parent;
+  return n ? { start: n.getStart(sf), end: n.getEnd() } : undefined;
+}
+
+function rootLabelOf(anchor: ts.Node): string | undefined {
+  if (ts.isJsxOpeningElement(anchor) || ts.isJsxSelfClosingElement(anchor)) return `<${anchor.tagName.getText()}>`;
+  const p = anchor.parent;
+  if (p && ts.isVariableDeclaration(p) && ts.isIdentifier(p.name)) return p.type ? `${p.name.text}: ${p.type.getText()}` : p.name.text;
+  return undefined;
 }
 
 function deepestNodeAt(sf: ts.SourceFile, start: number, length: number): ts.Node | undefined {
@@ -178,6 +203,7 @@ export function explainAll(program: ts.Program, only?: ts.SourceFile): Explained
         if (!native.includes(targetText.slice(0, 60))) continue;
       }
       const result = p.run ? p.run() : TypeDiffer.run(program, p.source, p.target, p.root);
+      for (const i of result.issues) i.scope = scopeOf(sf, i.source) ?? scopeOf(sf, i.parent?.source);
       // Nothing to add over TypeScript's own message (the cause is outside what TypeTangle compares): stay silent rather than show an empty report.
       if (result.issues.length === 0) continue;
       const line = sf.getLineAndCharacterOfPosition(d.start).line + 1;
@@ -198,6 +224,7 @@ export function explainAll(program: ts.Program, only?: ts.SourceFile): Explained
         native: ts.flattenDiagnosticMessageText(d.messageText, "\n"),
         code: d.code,
         overloaded: d.code === 2769,
+        rootLabel: rootLabelOf(p.anchor),
         result,
       };
       seen.set(key, entry);
@@ -213,7 +240,7 @@ const KIND_LABEL = { missing: "Missing", "wrong-type": "Type mismatch", "maybe-u
 export function formatReport(e: Explained): string {
   const { issues, matched, truncated } = e.result;
   const rows = issues.map((i) => ({
-    label: KIND_LABEL[i.kind],
+    label: i.kind === "maybe-undefined" ? kindText(i) : KIND_LABEL[i.kind],
     path: displayPath(i),
     detail: plainDetail(i),
     note: noteOf(i),

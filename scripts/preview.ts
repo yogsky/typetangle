@@ -68,7 +68,7 @@ export function scene(file: string, which: number, opts: { hover: boolean; out: 
   const hover = opts.hover
     ? `<div class="hover"><div class="diag"><pre>${native}</pre><span class="src">ts(${e.code})</span></div><div class="td md">${codicons(marked.parse(hoverMarkdown(e, opts.focus ? text.indexOf(opts.focus) + 1 : undefined), { breaks: false, async: false }) as string)}</div></div>`
     : "";
-  const items = all.map((x, index) => ({ explained: x, codeLine: lines[x.line - 1] ?? "", active: x === e, index }));
+  const items = all.map((x, index) => ({ explained: x, codeLine: lines[x.line - 1] ?? "", active: x === e, index, lineAt: (loc: { start: number }) => text.slice(0, loc.start).split("\n").length }));
   const html = `<!doctype html><meta charset="utf-8"><style>
 body{margin:0;background:#181818;font:13px -apple-system,system-ui,sans-serif;color:#ccc}
 .win{width:${opts.width ?? 1180}px;margin:0 auto;background:#1f1f1f;border:1px solid #333}
@@ -85,7 +85,7 @@ body{margin:0;background:#181818;font:13px -apple-system,system-ui,sans-serif;co
 .pill{font-size:11px;border-radius:9px;padding:1px 8px;background:#5a1d1d;color:#f48771;white-space:nowrap}.p-missing{background:#1c3a52;color:#6cb6ff}.p-maybe-undefined,.p-unknown-prop{background:#4a3b0a;color:#e5c07b}
 .pth{font-family:Menlo,monospace;font-size:11.5px;white-space:nowrap;padding-right:18px}code{font-family:Menlo,monospace;font-size:11.5px;color:#e6e6e6}i{color:#8b8b8b}
 .ptabs{display:flex;gap:18px;padding:6px 14px;border-top:1px solid #333;border-bottom:1px solid #2b2b2b;font-size:11px;color:#999;text-transform:uppercase;background:#181818}.ptabs .on{color:#fff;border-bottom:1px solid #4daafc}
-.panel{background:#181818;max-height:420px;overflow:hidden}
+.panel{background:#181818;max-height:640px;overflow:hidden}
 .status{background:#007acc;color:#fff;font-size:12px;padding:3px 10px;display:flex;gap:16px}
 </style>
 <div class="win"><div class="tabs"><div class="tab on">${esc(file)}</div></div>
@@ -101,7 +101,7 @@ scene("04-action-union.ts", 0, { hover: false, out: "/tmp/ui-panel.html", before
 scene("03-react-props.tsx", 0, { hover: true, out: "/tmp/ui-react.html", before: 5, after: 2, focus: "variant=" });
 scene("07-long-text.ts", 0, { hover: true, out: "/tmp/ui-long.html", before: 3, after: 1 });
 scene("07-long-text.ts", 0, { hover: false, out: "/tmp/ui-narrow.html", before: 2, after: 0, width: 560 });
-scene("06-big-config.ts", 0, { hover: true, out: "/tmp/ui-config.html", before: 3, after: 1 });
+scene("06-big-config.ts", 0, { hover: true, out: "/tmp/ui-config.html", before: 3, after: 1, focus: "sampleRate: \"0.1\"" });
 scene("02-zod-vs-api.ts", 0, { hover: true, out: "/tmp/ui-zod.html", bare: true, before: 3, after: 1 });
 scene("04-action-union.ts", 0, { hover: true, out: "/tmp/ui-union.html", bare: true, before: 3, after: 1 });
 scene("05-form-control.tsx", 0, { hover: true, out: "/tmp/ui-form.html", bare: true, before: 5, after: 1 });
