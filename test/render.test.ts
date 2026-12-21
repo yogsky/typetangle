@@ -18,7 +18,7 @@ describe("render helpers", () => {
     expect(clipPath("a".repeat(80)).length).toBeLessThanOrEqual(56);
     expect(c.endsWith("channelSpecificOverrides.mutedUntilTimestamp")).toBe(true);
     // a long parent with a short leaf keeps the leaf whole and shortens the parent's name
-    const two = clipPath(`${"featureFlagsWithPerEnvironmentRolloutPercentages[*]"}.staging`, 44);
+    const two = clipPath(`${"featureFlagsWithPerEnvironmentRolloutPercentages[key]"}.staging`, 44);
     expect(two.length).toBeLessThanOrEqual(44);
     expect(two.endsWith(".staging")).toBe(true);
     // keeps the top-level key (it names the cluster) and the tail, elides the middle

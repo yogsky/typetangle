@@ -5,6 +5,7 @@
 First public version.
 
 - Hover that lists every missing or mismatched property as flat full paths from the root (muted prefix, bold leaf), clustered by top-level property, with long paths elided in the middle.
+- Arrays written as literals report the element index (`items[2].price`); a problem repeated in more than three elements is shown once with a count.
 - Bottom panel with Actual and Expected columns, colored types and a stacked layout for narrow panels.
 - Optional end-of-line summary (off by default), optional CodeLens, copy report, report a problem.
 - Union members are matched by their discriminant, with the closest member named.

@@ -80,14 +80,17 @@ export class TypeDiffer {
   /** The source/target property currently being compared, so issues can point at their declarations. */
   private cur: { s?: ts.Symbol; t?: ts.Symbol } = {};
   private top: { s?: ts.Symbol; t?: ts.Symbol } = {};
+  /** The expression that produced the source value being compared, when it was written in code (so array literals can report element indexes). */
+  private node?: ts.Expression;
 
   constructor(
     private readonly checker: ts.TypeChecker,
     private readonly program: ts.Program,
   ) {}
 
-  static run(program: ts.Program, source: ts.Type, target: ts.Type, rootPath = ""): DiffResult {
+  static run(program: ts.Program, source: ts.Type, target: ts.Type, rootPath = "", rootNode?: ts.Node): DiffResult {
     const differ = new TypeDiffer(program.getTypeChecker(), program);
+    differ.node = rootNode && ts.isExpression(rootNode) ? differ.written(rootNode) : undefined;
     differ.diff(source, target, rootPath, 0);
     return { issues: finish(differ.issues), matched: differ.matched, truncated: differ.truncated, incomplete: differ.truncated || differ.depthLimited };
   }
@@ -95,7 +98,7 @@ export class TypeDiffer {
   /** Diffs several (source, target) pairs, each under its own root path, into one report. */
   static runMany(
     program: ts.Program,
-    parts: { source: ts.Type; target: ts.Type; path: string; sourceSym?: ts.Symbol; targetSym?: ts.Symbol }[],
+    parts: { source: ts.Type; target: ts.Type; path: string; sourceSym?: ts.Symbol; targetSym?: ts.Symbol; node?: ts.Expression }[],
     extra: (differ: TypeDiffer) => Issue[] = () => [],
   ): DiffResult {
     const differ = new TypeDiffer(program.getTypeChecker(), program);
@@ -103,7 +106,9 @@ export class TypeDiffer {
       // Lets the issues from this pair point at where the value was written (e.g. the JSX attribute).
       differ.cur = { s: p.sourceSym, t: p.targetSym };
       differ.top = differ.cur;
+      differ.node = p.node ? differ.written(p.node) : undefined;
       differ.diff(p.source, p.target, p.path, 0);
+      differ.node = undefined;
       differ.cur = {};
       differ.top = {};
     }
@@ -200,8 +205,8 @@ export class TypeDiffer {
       tArgs = target.aliasTypeArguments;
       const decl = source.aliasSymbol.declarations?.find(ts.isTypeAliasDeclaration);
       names = decl?.typeParameters?.map((p) => p.name.text) ?? [];
-      // Record<K, V>: the value type is what the reader cares about, shown as `path[*]`
-      if (source.aliasSymbol.name === "Record" && names.length === 2) names = ["", "[*]"];
+      // Record<K, V>: the value type is what the reader cares about, shown as `path[key]`
+      if (source.aliasSymbol.name === "Record" && names.length === 2) names = ["", "[key]"];
     } else {
       const sRef = source as ts.TypeReference;
       const tRef = target as ts.TypeReference;
@@ -257,6 +262,67 @@ export class TypeDiffer {
       return this.checker.getTypeArguments(t as ts.TypeReference)[0];
     }
     return undefined;
+  }
+
+  /** The expression a value was written as, looking through parentheses, `as`, `satisfies` and a `const` that holds it. */
+  private written(e: ts.Expression): ts.Expression | undefined {
+    for (let n: ts.Expression = e, hops = 0; hops < 6; hops++) {
+      if (ts.isParenthesizedExpression(n) || ts.isAsExpression(n) || ts.isSatisfiesExpression(n) || ts.isNonNullExpression(n) || ts.isTypeAssertionExpression(n)) {
+        n = n.expression;
+      } else if (ts.isIdentifier(n)) {
+        const d = this.checker.getSymbolAtLocation(n)?.valueDeclaration;
+        if (!d || !ts.isVariableDeclaration(d) || !d.initializer || !(ts.getCombinedNodeFlags(d) & ts.NodeFlags.Const)) return undefined;
+        n = d.initializer;
+      } else return n;
+    }
+    return undefined;
+  }
+
+  /** The expression written for a property: `items: [...]`, or `{ items }` pointing at a const. */
+  private writtenFor(sym: ts.Symbol): ts.Expression | undefined {
+    const d = sym.valueDeclaration;
+    if (!d) return undefined;
+    if (ts.isPropertyAssignment(d)) return this.written(d.initializer);
+    if (ts.isShorthandPropertyAssignment(d)) {
+      const target = this.checker.getShorthandAssignmentValueSymbol(d)?.valueDeclaration;
+      return target && ts.isVariableDeclaration(target) && target.initializer && ts.getCombinedNodeFlags(target) & ts.NodeFlags.Const ? this.written(target.initializer) : undefined;
+    }
+    return undefined;
+  }
+
+  /**
+   * An array written as a literal is compared element by element, so each problem says which element it is in (`items[2].price`)
+   * and a missing property in one element is not blurred into a union of all of them. Returns false when the source is not a
+   * plain literal (spreads shift the indexes) or nothing was wrong per element, leaving the generic array comparison to run.
+   */
+  private diffArrayLiteral(path: string, targetElement: ts.Type, depth: number): boolean {
+    const lit = this.node && ts.isArrayLiteralExpression(this.node) ? this.node : undefined;
+    if (!lit || lit.elements.length === 0 || lit.elements.some((el) => ts.isSpreadElement(el) || ts.isOmittedExpression(el))) return false;
+    const matched = this.matched;
+    const outer = this.node;
+    // Problems are grouped as they appear, so a list of hundreds of bad rows never reaches the issue cap one by one.
+    const groups = new Map<string, Issue[]>();
+    const generic = (p: string) => `${path}[]${p.slice(p.indexOf("]", path.length) + 1)}`;
+    lit.elements.forEach((el, i) => {
+      const start = this.issues.length;
+      this.node = this.written(el);
+      this.diff(this.checker.getTypeAtLocation(el), targetElement, `${path}[${i}]`, depth + 1);
+      for (const issue of this.issues.splice(start)) {
+        const key = [generic(issue.path), issue.kind, issue.expected, issue.actual, issue.note].join("\u0000");
+        groups.set(key, [...(groups.get(key) ?? []), issue]);
+      }
+    });
+    this.node = outer;
+    if (groups.size === 0) {
+      this.matched = matched;
+      return false;
+    }
+    // The same problem in many elements (every row of a list lacks `id`) is one finding, not hundreds.
+    for (const list of groups.values()) {
+      if (list.length <= 3) for (const i of list) this.push(i);
+      else this.push({ ...list[0]!, path: generic(list[0]!.path), note: [list[0]!.note, `in ${list.length} of ${lit.elements.length} elements`].filter(Boolean).join(" · ") });
+    }
+    return true;
   }
 
   private push(issue: Issue) {
@@ -399,6 +465,7 @@ export class TypeDiffer {
         const sub = new TypeDiffer(this.checker, this.program);
         sub.cur = this.cur;
         sub.top = this.top;
+        sub.node = this.node;
         sub.diff(source, member, path, depth + 1);
         // Which member is the value *meant* to be? Prefer, in order: not the wrong kind of thing entirely, the one that
         // shares the most property names with the value (even if mistyped), the one with the smallest fraction wrong.
@@ -448,6 +515,7 @@ export class TypeDiffer {
       return;
     }
     if (sourceElement && targetElement) {
+      if (this.diffArrayLiteral(path, targetElement, depth)) return;
       this.diff(sourceElement, targetElement, `${path}[]`, depth + 1);
       if (this.issues.length === before) this.leaf(source, target, path, note);
       return;
@@ -588,11 +656,14 @@ export class TypeDiffer {
       const actual = checker.getTypeOfSymbol(sp);
       const outer = this.cur;
       const outerTop = this.top;
+      const outerNode = this.node;
       this.cur = { s: sp, t: tp };
+      this.node = this.writtenFor(sp);
       if (!outer.s && !outer.t) this.top = this.cur;
       this.diff(actual, expected, propPath, depth + 1);
       this.cur = outer;
       this.top = outerTop;
+      this.node = outerNode;
     }
 
     // A fresh object literal also gets TypeScript's excess-property check, which it only runs after everything above is fixed.
@@ -602,9 +673,12 @@ export class TypeDiffer {
     for (const info of checker.getIndexInfosOfType(target)) {
       for (const sp of checker.getPropertiesOfType(source)) {
         const outer = this.cur;
+        const outerNode = this.node;
         this.cur = { s: sp };
+        this.node = this.writtenFor(sp);
         this.diff(checker.getTypeOfSymbol(sp), info.type, join(path, sp.name), depth + 1);
         this.cur = outer;
+        this.node = outerNode;
       }
     }
   }

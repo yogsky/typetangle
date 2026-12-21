@@ -55,7 +55,7 @@ describe("known answers", () => {
         "customer.address.geo.lng|missing",
         "items[].price|maybe-undefined",
         "items[].tags|missing",
-        "meta[*]|wrong-type",
+        "meta[key]|wrong-type",
       ].sort(),
     );
   });
@@ -138,7 +138,7 @@ describe("jsx", () => {
   it("explains attribute mismatches", () => {
     const flat = found.flatMap((e) => keys(e));
     expect(flat).toContain("title|wrong-type");
-    expect(flat.some((k) => k.startsWith("items[]"))).toBe(true);
+    expect(flat.some((k) => k.startsWith("items[0]."))).toBe(true);
     expect(flat).toContain("variant|wrong-type");
   });
   it("prints a readable report", () => {

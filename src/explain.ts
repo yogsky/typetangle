@@ -133,7 +133,7 @@ function resolvePair(program: ts.Program, node: ts.Node): Pair | undefined {
     const propsType = checker.getTypeOfSymbolAtLocation(param, jsx);
     const attrs = jsx.attributes.properties;
     const seen = new Set<string>();
-    const parts: { source: ts.Type; target: ts.Type; path: string; sourceSym?: ts.Symbol; targetSym?: ts.Symbol }[] = [];
+    const parts: { source: ts.Type; target: ts.Type; path: string; sourceSym?: ts.Symbol; targetSym?: ts.Symbol; node?: ts.Expression }[] = [];
     for (const a of attrs) {
       if (!ts.isJsxAttribute(a)) continue;
       const name = ts.isIdentifier(a.name) ? a.name.text : a.name.getText();
@@ -145,7 +145,7 @@ function resolvePair(program: ts.Program, node: ts.Node): Pair | undefined {
       if (a.initializer && ts.isJsxExpression(a.initializer) && !expr) continue;
       const source = expr ? checker.getTypeAtLocation(expr) : checker.getTypeAtLocation(a.name);
       // A stand-in symbol is enough: the differ only reads the declaration to locate the attribute.
-      parts.push({ source, target: checker.getTypeOfSymbolAtLocation(prop, jsx), path: name, sourceSym: { declarations: [a] } as unknown as ts.Symbol, targetSym: prop });
+      parts.push({ source, target: checker.getTypeOfSymbolAtLocation(prop, jsx), path: name, sourceSym: { declarations: [a] } as unknown as ts.Symbol, targetSym: prop, node: expr });
     }
     const hasSpread = attrs.some((a) => ts.isJsxSpreadAttribute(a));
     const hasChildren = ts.isJsxOpeningElement(jsx) && jsx.parent.children.some((c) => !ts.isJsxText(c) || c.getText().trim() !== "");
@@ -202,7 +202,7 @@ export function explainAll(program: ts.Program, only?: ts.SourceFile): Explained
         const targetText = checker.typeToString(p.target, undefined, ts.TypeFormatFlags.NoTruncation);
         if (!native.includes(targetText.slice(0, 60))) continue;
       }
-      const result = p.run ? p.run() : TypeDiffer.run(program, p.source, p.target, p.root);
+      const result = p.run ? p.run() : TypeDiffer.run(program, p.source, p.target, p.root, p.anchor);
       for (const i of result.issues) i.scope = scopeOf(sf, i.source) ?? scopeOf(sf, i.parent?.source);
       // Nothing to add over TypeScript's own message (the cause is outside what TypeTangle compares): stay silent rather than show an empty report.
       if (result.issues.length === 0) continue;

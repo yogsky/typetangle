@@ -9,11 +9,33 @@
   <img alt="PRs welcome" src="https://img.shields.io/badge/PRs-welcome-B44CFF?style=flat-square&labelColor=03030F">
 </p>
 
-TypeScript tells you about one problem at a time, buried in a nested chain. TypeTangle shows **every** missing or mismatched property when a big type is rejected, right where you hover the error.
+When TypeScript rejects a big object, it names **one** problem, buried in a nested chain, and cuts the rest off with "…and 7 more". TypeTangle finds **all** of them and shows each as a path from the root with what you wrote next to what was expected, right where you hover the error.
 
 ![TypeScript's single error next to TypeTangle's full list](media/typetangle-demo.gif)
 
-*Layout is a mock; both messages are real output from the TypeScript checker and TypeTangle.*
+*Stylized recording. The text is real output from TypeScript 5.9 and TypeTangle.*
+
+## Install
+
+Download `typetangle.vsix` from the [latest release](https://github.com/yogsky/typetangle/releases/latest), then:
+
+```
+code --install-extension typetangle.vsix
+```
+
+Or open the Extensions view, choose **… → Install from VSIX…** and pick the file. Marketplace and Open VSX listings are not published yet.
+
+## What TypeTangle adds
+
+- **Every problem, not the first.** Wrong types, missing properties, `T | undefined` into `T`, extra properties and likely renames, in one list.
+- **Full paths from the root.** `customer.address.geo.lng`, with the shared prefix muted and the property in bold. No decoding a nested chain by hand.
+- **What you actually wrote.** If `port: "8080"` was rejected you see `"8080"` against `number`, not just `string`. A value widened by an object literal (`"dark"` became `string`) gets a hint to use `as const`.
+- **Which element of a list.** Arrays written as literals are compared element by element, so you see `items[2].price` instead of a vague `items[].price`. The same problem in dozens of rows is one finding: "in 200 of 200 elements".
+- **The right member of a union.** Instead of "not assignable to any of 12 members", it compares against the closest one and names it.
+- **Plain words for the odd cases.** Tuples are compared per element, `null` is called null, callback parameters show the side you wrote, and a near-miss like `pass` vs `password` is offered as a rename.
+- **A report you can paste anywhere.** **Copy report** turns the whole diff into plain text for a PR comment or an AI assistant, instead of TypeScript's 3,000-character error dump.
+- **One click to the cause.** Every name jumps to the property, and ⤴ jumps to the expected type.
+- **Quiet when TypeScript is already clear.** A one-line error stays untouched; TypeTangle speaks up when there is more to say than TypeScript did.
 
 ## See it on real errors
 
@@ -33,9 +55,9 @@ Instead of "not assignable to any of 12 members", TypeTangle compares against th
 
 ![Action union](media/ui-union.png)
 
-### React props, with the property under your cursor first
+### React props: hover one, see the rest
 
-Hover a prop and its problem leads. The rest of the element's problems follow, one line each.
+TypeScript reports each bad prop as its own error. Hover one and TypeTangle says how many differences the element has, lists the other wrong props, and links to the panel for the full table.
 
 ![React props](media/ui-react.png)
 
@@ -48,6 +70,9 @@ Hover a prop and its problem leads. The rest of the element's problems follow, o
 - **Hover** on the red squiggle: every difference, below TypeScript's own message.
 - **End-of-line summary**, for example `3 differences: 1 mismatched, 2 missing`.
 - **TypeTangle tab in the bottom panel**: each explained error as a card with Actual and Expected columns. Click a name to jump to it.
+
+![The TypeTangle tab in the bottom panel](media/ui-panel.png)
+
 - **Copy report** and **Report a problem**: a plain-text report for a PR or an AI assistant, or a pre-filled issue. Nothing is sent until you submit.
 
 ## Settings
