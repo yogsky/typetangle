@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.1
+## 0.1.2
 
 - Fixed: a JSX attribute that a later spread may override is no longer reported.
 - Fixed: unsaved text from a discarded or closed file no longer affects other files.
@@ -8,7 +8,11 @@
 - Changed: **Report a problem** copies the report to the clipboard and opens a blank issue, with nothing from your code in the URL.
 - Panel navigation works with the keyboard.
 - The panel view and command now say "Differences".
-- Sharper icon, new name and description on the Marketplace.
+- New name and description on the Marketplace.
+
+## 0.1.1
+
+- Sharper icon.
 
 ## 0.1.0
 
