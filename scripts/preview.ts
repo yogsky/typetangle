@@ -40,8 +40,7 @@ export function scene(file: string, which: number, opts: { hover: boolean; out: 
       if (n === sf) {
         body = `${highlight(l.slice(0, col0))}<span class="sq">${highlight(l.slice(col0, col1))}</span>${highlight(l.slice(col1))}`;
       }
-      const lens = n === sf ? `<div class="lens"><span class="ln"></span><a>🔍 TypeTangle: ${headline(e)}</a></div>` : "";
-      return `${lens}<div class="row${n === sf ? " err" : ""}"><span class="ln">${n + 1}</span><span class="code">${body || "&nbsp;"}</span></div>`;
+      return `<div class="row${n === sf ? " err" : ""}"><span class="ln">${n + 1}</span><span class="code">${body || "&nbsp;"}</span></div>`;
     })
     .join("");
   const col = { rename: ["✎", "#cca700"], "wrong-type": ["✖", "#f48771"], missing: ["✚", "#75beff"], "maybe-undefined": ["⚠", "#cca700"], "unknown-prop": ["⚠", "#cca700"] } as const;

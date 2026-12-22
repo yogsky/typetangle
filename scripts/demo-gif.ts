@@ -2,7 +2,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { Session } from "../src/session.ts";
-import { headline, inlineText, displayPath } from "../src/render.ts";
+import { headline, inlineText, displayPath, hoverMarkdown } from "../src/render.ts";
+import { marked } from "marked";
 
 const file = process.argv[2] ?? "ProfileForm.tsx";
 const abs = path.resolve(import.meta.dirname, "../examples", file);
@@ -27,7 +28,12 @@ const issues = e.result.issues.map((i) => {
   return { kind: i.kind, path: shown, actual: i.actual ?? "", expected: i.expected, line };
 });
 const clip = (l: string) => (l.length > 150 ? l.slice(0, 150) + "…" : l);
+// The "after" popup is the extension's own hover markdown, so the picture cannot drift from the product.
+const codicon = (h: string) => h.replace(/\$\((error|add|warning|arrow-swap)\)/g, (_m, n) => fs.readFileSync(`node_modules/@vscode/codicons/src/icons/${n}.svg`, "utf8").replace("<svg ", '<svg style="vertical-align:-2px" ').replace(/width="16" height="16"/, 'width="14" height="14"'));
+const hover = codicon(marked.parse(hoverMarkdown(e), { async: false }) as string);
+const icon = `data:image/svg+xml;base64,${fs.readFileSync(path.resolve(import.meta.dirname, "../media/icon.svg")).toString("base64")}`;
 const data = {
+  hover, icon,
   file, lines: slice, first: from, errIdx: sf - from, col0, col1, code: e.code, root,
   ghost: inlineText(e), headline: headline(e).replace(/<[^>]+>/g, ""),
   native: e.native, nativeShort: e.native.split("\n").slice(0, 3).map(clip).join("\n"),

@@ -31,8 +31,8 @@
     "vitest": "^5.1.2",
     "zod": "^4.6.7"
   },
-  "displayName": "TypeTangle - TypeScript type error explorer",
-  "description": "Untangle your type errors. TypeTangle lists every missing or mismatched property when TypeScript rejects a big type, instead of one nested error chain.",
+  "displayName": "TypeTangle — Untangle TypeScript type errors",
+  "description": "Turn nested type errors into readable paths: what's missing, what's mismatched, and what was expected.",
   "version": "0.1.1",
   "publisher": "EdenViz",
   "engines": {
@@ -63,14 +63,14 @@
         {
           "type": "webview",
           "id": "typetangle.panel",
-          "name": "What's missing"
+          "name": "Differences"
         }
       ]
     },
     "commands": [
       {
         "command": "typetangle.showPanel",
-        "title": "TypeTangle: Show what's missing"
+        "title": "TypeTangle: Show differences"
       },
       {
         "command": "typetangle.copyReport",

@@ -41,29 +41,42 @@ const minor = (v: string) => v.split(".").slice(0, 2).join(".");
 
 export function activate(context: vscode.ExtensionContext) {
   const session = new Session(path.join(context.extensionPath, "dist", "lib"));
-  const results = new Map<string, Explained[]>();
+  // Results remember the document version and the workspace edit count they were computed from; anything older is never shown or acted on.
+  const results = new Map<string, { version: number; epoch: number; list: Explained[] }>();
+  let epoch = 0;
+  let hoverEpoch = 0;
+  let pending = false;
+  const stored = (doc: vscode.TextDocument) => {
+    const r = results.get(doc.uri.toString());
+    return r && r.version === doc.version && r.epoch === epoch ? r.list : undefined;
+  };
+  const current = (doc: vscode.TextDocument) => stored(doc) ?? [];
   const output = vscode.window.createOutputChannel("TypeTangle");
   const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 0);
   status.command = "typetangle.showPanel";
   const inlineDeco = vscode.window.createTextEditorDecorationType({ after: { margin: "0 0 0 2em" } });
   const lensEmitter = new vscode.EventEmitter<void>();
-  const panel = new PanelProvider(results, (doc, pos) => reveal(doc, pos), (file, start) => void goto(file, start));
+  const panel = new PanelProvider(stored, (doc, pos) => reveal(doc, pos), (file, start) => void goto(file, start));
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const config = () => vscode.workspace.getConfiguration("typetangle");
   const isTs = (d: vscode.TextDocument) => LANGS.includes(d.languageId) && d.uri.scheme === "file";
 
+  /** Unsaved text overrides the disk; a clean or closed document must not. */
+  const syncText = (doc: vscode.TextDocument) => session.setText(doc.fileName, doc.isDirty ? doc.getText() : undefined);
+
   function compute(doc: vscode.TextDocument) {
     const t0 = Date.now();
+    let list: Explained[] = [];
     try {
-      session.setText(doc.fileName, doc.getText());
+      syncText(doc);
       const min = config().get<number>("minDifferences", 2);
-      results.set(doc.uri.toString(), session.explain(doc.fileName).filter((e) => worthShowing(e, min)));
+      list = session.explain(doc.fileName).filter((e) => worthShowing(e, min));
     } catch (err) {
-      results.set(doc.uri.toString(), []);
       output.appendLine(`TypeTangle failed on ${doc.fileName}: ${(err as Error).stack ?? err}`);
     }
-    output.appendLine(`${doc.fileName}: ${results.get(doc.uri.toString())!.length} explained in ${Date.now() - t0}ms`);
+    results.set(doc.uri.toString(), { version: doc.version, epoch, list });
+    output.appendLine(`${doc.fileName}: ${list.length} explained in ${Date.now() - t0}ms`);
   }
 
   function paint(editor: vscode.TextEditor | undefined) {
@@ -72,7 +85,7 @@ export function activate(context: vscode.ExtensionContext) {
       panel.update(undefined);
       return;
     }
-    const list = results.get(editor.document.uri.toString()) ?? [];
+    const list = current(editor.document);
     const decorations: vscode.DecorationOptions[] = config().get<boolean>("inline", false)
       ? list.map((e) => {
           const line = editor.document.lineAt(editor.document.positionAt(e.start).line);
@@ -92,10 +105,34 @@ export function activate(context: vscode.ExtensionContext) {
 
   function refresh(editor: vscode.TextEditor | undefined, delay = 0) {
     if (timer) clearTimeout(timer);
+    pending = true;
     timer = setTimeout(() => {
+      pending = false;
       if (editor && isTs(editor.document)) compute(editor.document);
       paint(editor);
     }, delay);
+  }
+
+  /** The explanation a hover link or the cursor points at, only if it still matches the code. */
+  function findHit(file: string | undefined, start: number): Explained | undefined {
+    const editor = vscode.window.activeTextEditor;
+    if (file) return [...results.values()].filter((r) => r.epoch === epoch).flatMap((r) => r.list).find((e) => e.fileName === file && e.start === start);
+    if (!editor) return undefined;
+    const offset = editor.document.offsetAt(editor.selection.active);
+    return current(editor.document).find((e) => e.ranges.some((r) => offset >= r.start && offset <= r.start + r.length));
+  }
+  const noHit = () => void vscode.window.showInformationMessage(pending ? "TypeTangle: still re-checking, try again in a moment" : "TypeTangle: put the cursor on an explained error first");
+
+  /** Any edit, revert or close can move or remove what we showed: drop it at once, then re-check the active file. */
+  function invalidate(doc: vscode.TextDocument) {
+    epoch++;
+    const editor = vscode.window.activeTextEditor;
+    refresh(editor, 500);
+    if (editor && isTs(editor.document)) {
+      editor.setDecorations(inlineDeco, []);
+      lensEmitter.fire();
+      panel.update(editor);
+    }
   }
 
   async function goto(file: string, start: number) {
@@ -114,35 +151,42 @@ export function activate(context: vscode.ExtensionContext) {
     inlineDeco,
     vscode.window.registerWebviewViewProvider("typetangle.panel", panel),
     vscode.window.onDidChangeActiveTextEditor((e) => refresh(e, 0)),
-    vscode.window.onDidChangeTextEditorSelection((e) => panel.update(e.textEditor)),
+    vscode.window.onDidChangeTextEditorSelection((e) => isTs(e.textEditor.document) && panel.update(e.textEditor)),
     vscode.workspace.onDidChangeTextDocument((e) => {
-      const editor = vscode.window.activeTextEditor;
-      if (editor && e.document === editor.document && isTs(e.document)) refresh(editor, 500);
+      if (!isTs(e.document) || e.contentChanges.length === 0) return;
+      syncText(e.document);
+      invalidate(e.document);
     }),
-    vscode.workspace.onDidSaveTextDocument(() => refresh(vscode.window.activeTextEditor, 0)),
+    vscode.workspace.onDidCloseTextDocument((doc) => {
+      if (!isTs(doc)) return;
+      session.setText(doc.fileName, undefined);
+      results.delete(doc.uri.toString());
+      invalidate(doc);
+    }),
+    vscode.workspace.onDidSaveTextDocument((doc) => {
+      if (isTs(doc)) syncText(doc);
+      refresh(vscode.window.activeTextEditor, 0);
+    }),
     vscode.workspace.onDidChangeConfiguration((e) => e.affectsConfiguration("typetangle") && (e.affectsConfiguration("typetangle.minDifferences") ? refresh(vscode.window.activeTextEditor, 0) : paint(vscode.window.activeTextEditor))),
     vscode.workspace.createFileSystemWatcher("**/tsconfig*.json").onDidChange(() => {
       session.reset();
       refresh(vscode.window.activeTextEditor, 0);
     }),
-    vscode.commands.registerCommand("typetangle.goto", (file: string, start: number) => goto(file, start)),
+    vscode.commands.registerCommand("typetangle.goto", (file: string, start: number) => {
+      // Offsets in a hover link are only good for the code that hover was built from.
+      if (hoverEpoch === epoch) return goto(file, start);
+      void vscode.window.setStatusBarMessage("TypeTangle: the code changed, hover again", 3000);
+      return undefined;
+    }),
     vscode.commands.registerCommand("typetangle.copyReport", async (file: string, start: number) => {
-      const editor = vscode.window.activeTextEditor;
-      const offset = editor ? editor.document.offsetAt(editor.selection.active) : -1;
-      const hit = file
-        ? [...results.values()].flat().find((e) => e.fileName === file && e.start === start)
-        : (editor ? results.get(editor.document.uri.toString()) ?? [] : []).find((e) => e.ranges.some((r) => offset >= r.start && offset <= r.start + r.length));
-      if (!hit) return void vscode.window.showInformationMessage("TypeTangle: put the cursor on an explained error first");
+      const hit = findHit(file, start);
+      if (!hit) return noHit();
       await vscode.env.clipboard.writeText(formatReport(hit));
       void vscode.window.setStatusBarMessage("TypeTangle: report copied", 3000);
     }),
     vscode.commands.registerCommand("typetangle.reportIssue", async (file: string, start: number) => {
-      const editor = vscode.window.activeTextEditor;
-      const offset = editor ? editor.document.offsetAt(editor.selection.active) : -1;
-      const hit = file
-        ? [...results.values()].flat().find((e) => e.fileName === file && e.start === start)
-        : (editor ? results.get(editor.document.uri.toString()) ?? [] : []).find((e) => e.ranges.some((r) => offset >= r.start && offset <= r.start + r.length));
-      if (!hit) return void vscode.window.showInformationMessage("TypeTangle: put the cursor on an explained error first");
+      const hit = findHit(file, start);
+      if (!hit) return noHit();
       const fence = "```";
       const body = [
         "**What looks wrong?** (replace this line)",
@@ -158,10 +202,12 @@ export function activate(context: vscode.ExtensionContext) {
         "</details>",
       ].join("\n");
       await vscode.env.clipboard.writeText(body);
+      void vscode.window.showInformationMessage("TypeTangle: report copied to your clipboard. Check it for private type names or values, then paste it into the issue.");
       const bugs = (context.extension.packageJSON as { bugs?: { url?: string } }).bugs?.url;
-      if (!bugs) return void vscode.window.showInformationMessage("TypeTangle: report copied. Paste it into your bug report.");
-      // Opens a pre-filled form in the browser; nothing is sent until the person submits it.
-      const url = `${bugs.replace(/\/$/, "")}/new?title=${encodeURIComponent("Bad explanation")}&body=${encodeURIComponent(body.slice(0, 5000))}`;
+      if (!bugs) return;
+      // Nothing from the user's code goes in the URL: GitHub receives a URL as soon as the page opens.
+      const placeholder = "Paste the copied TypeTangle report here (Cmd+V / Ctrl+V). Review it first: it can include type names and values from your code.";
+      const url = `${bugs.replace(/\/$/, "")}/new?title=${encodeURIComponent("Bad explanation")}&body=${encodeURIComponent(placeholder)}`;
       await vscode.env.openExternal(vscode.Uri.parse(url));
     }),
     vscode.commands.registerCommand("typetangle.showPanel", () => vscode.commands.executeCommand("typetangle.panel.focus")),
@@ -172,7 +218,13 @@ export function activate(context: vscode.ExtensionContext) {
     vscode.languages.registerHoverProvider(LANGS, {
       provideHover(doc, pos) {
         const offset = doc.offsetAt(pos);
-        const hit = (results.get(doc.uri.toString()) ?? []).find((e) => e.ranges.some((r) => offset >= r.start && offset <= r.start + r.length));
+        // While a re-check is scheduled show nothing; a file that only went stale because another one changed is re-checked here.
+        if (!stored(doc)) {
+          if (pending || !results.has(doc.uri.toString())) return undefined;
+          compute(doc);
+        }
+        hoverEpoch = epoch;
+        const hit = current(doc).find((e) => e.ranges.some((r) => offset >= r.start && offset <= r.start + r.length));
         if (!hit) return undefined;
         const projectTs = projectTsVersion(doc.uri.fsPath);
         const versionNote =
@@ -190,7 +242,7 @@ export function activate(context: vscode.ExtensionContext) {
       onDidChangeCodeLenses: lensEmitter.event,
       provideCodeLenses(doc) {
         if (!config().get<boolean>("codeLens", false)) return [];
-        return (results.get(doc.uri.toString()) ?? []).map((e) => {
+        return current(doc).map((e) => {
           const pos = doc.positionAt(e.start);
           return new vscode.CodeLens(new vscode.Range(pos.line, 0, pos.line, 0), {
             title: `$(search) TypeTangle: ${headline(e)}`,
@@ -209,17 +261,22 @@ export function deactivate() {}
 class PanelProvider implements vscode.WebviewViewProvider {
   private view: vscode.WebviewView | undefined;
   private editor: vscode.TextEditor | undefined;
+  private rendered = "";
+  private generation = 0;
 
   constructor(
-    private results: Map<string, Explained[]>,
+    private stored: (doc: vscode.TextDocument) => Explained[] | undefined,
     private jump: (doc: vscode.TextDocument, pos: vscode.Position) => void,
     private goto: (file: string, start: number) => void,
   ) {}
 
   resolveWebviewView(view: vscode.WebviewView) {
     this.view = view;
+    this.rendered = "";
     view.webview.options = { enableScripts: true };
-    view.webview.onDidReceiveMessage((msg: { line?: number; goto?: { file: string; start: number } }) => {
+    view.webview.onDidReceiveMessage((msg: { gen?: number; line?: number; goto?: { file: string; start: number } }) => {
+      // Ignore clicks on a rendering that no longer matches the code.
+      if (msg.gen !== this.generation || !this.editor || !this.stored(this.editor.document)) return;
       if (msg.goto) this.goto(msg.goto.file, msg.goto.start);
       else if (this.editor && msg.line !== undefined) this.jump(this.editor.document, new vscode.Position(msg.line, 0));
     });
@@ -230,7 +287,8 @@ class PanelProvider implements vscode.WebviewViewProvider {
     this.editor = editor;
     if (!this.view) return;
     const doc = editor?.document;
-    const list = doc ? (this.results.get(doc.uri.toString()) ?? []) : [];
+    const found = doc ? this.stored(doc) : [];
+    const list = found ?? [];
     const cursor = editor ? editor.document.offsetAt(editor.selection.active) : -1;
     const items: PanelItem[] = list.map((e, index) => ({
       explained: e,
@@ -239,13 +297,19 @@ class PanelProvider implements vscode.WebviewViewProvider {
       index,
       lineAt: (loc) => doc!.positionAt(loc.start).line + 1,
     }));
-    const nonce = Math.random().toString(36).slice(2);
-    const body = panelHtml(items, doc ? vscode.workspace.asRelativePath(doc.uri) : "no file");
+    const body = found
+      ? panelHtml(items, doc ? vscode.workspace.asRelativePath(doc.uri) : "no file")
+      : `<p style="color:var(--vscode-descriptionForeground)">TypeTangle is re-checking…</p>`;
     const lines = JSON.stringify(list.map((e) => doc!.positionAt(e.start).line));
+    // Re-rendering drops keyboard focus, so only do it when something actually changed.
+    if (body + lines === this.rendered) return;
+    this.rendered = body + lines;
+    const gen = ++this.generation;
+    const nonce = Math.random().toString(36).slice(2);
     this.view.webview.html = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'"></head><body>${body}<script nonce="${nonce}">
 const vscode = acquireVsCodeApi(); const lines = ${lines};
-document.querySelectorAll('a.goto').forEach(a => a.addEventListener('click', () => vscode.postMessage({ goto: { file: a.dataset.file, start: +a.dataset.start } })));
-document.querySelectorAll('.jump').forEach(a => a.addEventListener('click', () => vscode.postMessage({ line: lines[+a.dataset.index] })));
+document.querySelectorAll('.goto').forEach(a => a.addEventListener('click', () => vscode.postMessage({ gen: ${gen}, goto: { file: a.dataset.file, start: +a.dataset.start } })));
+document.querySelectorAll('.jump').forEach(a => a.addEventListener('click', () => vscode.postMessage({ gen: ${gen}, line: lines[+a.dataset.index] })));
 const active = document.querySelector('.card.active'); if (active) active.scrollIntoView({ block: 'nearest' });
 </script></body></html>`;
   }

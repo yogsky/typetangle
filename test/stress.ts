@@ -193,8 +193,8 @@ export const v: DeepReadonly<Base> = ${lit.text};`,
   scenarios.push({
     name: "Page<T> generic, 100-prop items",
     source: `${iface("Item", ps)}\ninterface Page<T> { items: T[]; total: number; next: Page<T> | null }\nexport const v: Page<Item> = { items: [${good}, ${lit.text}, ${good}], total: 3, next: null };`,
-    expect: new Set(["items[]"]),
-    atLeast: true,
+    // exactly the one broken field, on the second element
+    expect: new Set([...lit.broken].map((name) => `items[1].${name}`)),
   });
 }
 {
@@ -205,8 +205,8 @@ export const v: DeepReadonly<Base> = ${lit.text};`,
   scenarios.push({
     name: "recursive Tree, depth 14, bad leaf",
     source: `interface Tree { name: string; weight: number; children: Tree[] }\nexport const v: Tree = ${node};`,
-    expect: new Set(["children[]"]),
-    atLeast: true,
+    // the exact leaf, by element index at every level
+    expect: new Set([`${"children[0].".repeat(depth)}weight`]),
   });
 }
 {

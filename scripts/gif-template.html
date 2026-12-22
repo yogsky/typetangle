@@ -8,7 +8,7 @@ body{margin:0;background:#05050f;font-family:Inter,-apple-system,system-ui,sans-
 #stage:before{content:"";position:absolute;inset:0;background-image:linear-gradient(#ffffff08 1px,transparent 1px),linear-gradient(90deg,#ffffff08 1px,transparent 1px);background-size:34px 34px;mask-image:radial-gradient(ellipse at 50% 40%,#000 20%,transparent 75%)}
 .bar{position:relative;display:flex;align-items:center;justify-content:space-between;height:54px}
 .brand{display:flex;align-items:center;gap:12px}
-.brand svg{width:54px;height:42px;filter:drop-shadow(0 0 8px #19e3ff88)}
+.brand img{width:48px;height:48px;border-radius:9px}
 .wm{font:700 27px/1 "Space Grotesk",Inter,sans-serif;letter-spacing:-.3px;background:linear-gradient(90deg,#19e3ff,#b44cff);-webkit-background-clip:text;color:transparent}
 .tag{font-size:12px;color:#8f8fb0;margin-top:3px;letter-spacing:.2px}
 #mode{display:flex;flex-direction:column;align-items:flex-end;gap:2px}
@@ -91,33 +91,18 @@ body{margin:0;background:#05050f;font-family:Inter,-apple-system,system-ui,sans-
 .r .u{color:#ffd08a;background:#33240a}
 .r .ar{color:#b44cff;font-weight:700}
 .r .tx{color:#a9a9c8}
+.hv.real{background:#252526;border:1px solid #454545;box-shadow:0 4px 14px #000a;color:#ccc;font-size:14px}
+.hv.real .diag{padding:9px 14px;border-bottom:1px solid #454545}
+.hv.real pre{margin:0;white-space:pre-wrap;font:12px/1.45 "DejaVu Sans Mono",Menlo,monospace;color:#ddd}
+.hv.real .md{padding:6px 14px 10px}.hv.real p{margin:4px 0;line-height:1.75}.hv.real a{color:#4daafc;text-decoration:none}.hv.real code{font:12.5px "DejaVu Sans Mono",Menlo,monospace;color:#e6e6e6}
 .hide{position:absolute;left:84px;width:850px;padding:14px 18px;border:1.5px dashed #ff4d5e66;border-radius:8px;color:#ff8a96;font:italic 13px Inter,sans-serif;background:#2a0c1488}
 .status{display:flex;align-items:center;gap:16px;height:26px;padding:0 12px;border-radius:0 0 11px 11px;font:12px Inter,sans-serif;color:#fff}
 .without .status{background:#007acc}
 .with .status{background:linear-gradient(90deg,#0a8fa6,#6a2bd6);box-shadow:0 0 14px #19e3ff55}
 </style>
-<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
-<linearGradient id="gCat" gradientUnits="userSpaceOnUse" x1="10" y1="14" x2="190" y2="160"><stop offset="0" stop-color="#19E3FF"/><stop offset="1" stop-color="#B44CFF"/></linearGradient>
-<radialGradient id="gFur" gradientUnits="userSpaceOnUse" cx="100" cy="64" r="120"><stop offset="0" stop-color="#1B1646"/><stop offset="1" stop-color="#06060F"/></radialGradient>
-<radialGradient id="gEyeC" gradientUnits="userSpaceOnUse" cx="66" cy="88" r="24"><stop offset="0" stop-color="#C4FCFF"/><stop offset="1" stop-color="#19E3FF"/></radialGradient>
-<linearGradient id="gEyeV" gradientUnits="userSpaceOnUse" x1="113" y1="77" x2="147" y2="111"><stop offset="0" stop-color="#E3B0FF"/><stop offset="1" stop-color="#9A35FF"/></linearGradient>
-<path id="headP" d="M30 72C26 50 30 30 38 16C54 22 70 32 80 42C90 38 110 38 120 42C130 32 146 22 162 16C170 30 174 50 170 72C178 88 182 104 176 118L190 124L168 134C160 146 144 154 128 154C114 156 86 156 72 154C56 154 40 146 32 134L10 124L24 118C18 104 22 88 30 72Z"/>
-<g id="catHead" stroke-linejoin="round" stroke-linecap="round">
-<use href="#headP" fill="url(#gFur)" stroke="url(#gCat)" stroke-width="5"/>
-<path d="M42 32C52 36 62 42 70 48L46 66C40 56 40 42 42 32Z" fill="#B44CFF" opacity=".5"/>
-<path d="M158 32C148 36 138 42 130 48L154 66C160 56 160 42 158 32Z" fill="#B44CFF" opacity=".5"/>
-<path d="M50 74Q70 62 90 72" stroke="#19E3FF" stroke-width="3.2" fill="none"/>
-<path d="M110 68Q130 56 150 68" stroke="#B44CFF" stroke-width="3.2" fill="none"/>
-<circle cx="70" cy="94" r="18" fill="url(#gEyeC)"/><circle cx="72" cy="95" r="7.5" fill="#06060F"/>
-<rect x="113" y="77" width="34" height="34" rx="8" fill="url(#gEyeV)"/><rect x="122" y="86" width="16" height="16" rx="3.5" fill="#06060F"/>
-<circle cx="65" cy="88" r="3" fill="#FFF"/><rect x="117" y="81" width="7" height="7" rx="2" fill="#FFF"/>
-<path d="M93 116H107L100 124Z" fill="#FF3D9A" stroke="#FF3D9A" stroke-width="2"/>
-<path d="M100 124Q96 133 89 131M100 124Q104 133 111 131" stroke="#EDEBFF" stroke-width="2.2" fill="none"/>
-<path d="M22 98Q8 94 -2 96M22 108Q8 108 -2 112M178 98Q192 94 202 96M178 108Q192 108 202 112" stroke="#EDEBFF" stroke-width="2.2" fill="none" opacity=".9"/>
-</g></defs></svg>
 <div id="stage">
  <div class="bar">
-  <div class="brand"><svg viewBox="-6 8 212 156"><use href="#catHead"/></svg><div><div class="wm">TypeTangle</div><div class="tag">Untangle your type errors.</div></div></div>
+  <div class="brand"><img id="logo" alt=""><div><div class="wm">TypeTangle</div><div class="tag">Untangle your type errors.</div></div></div>
   <div id="mode"></div>
  </div>
  <div class="win" id="win">
@@ -153,6 +138,7 @@ function rowHtml(i) {
 }
 const counts = {};
 D.issues.forEach((i) => (counts[i.kind] = (counts[i.kind] || 0) + 1));
+document.getElementById("logo").src = D.icon;
 window.setState = function (s) {
   // s: { mode: "without"|"with", hover: bool, rows: n, fresh: bool, pulse: 0|1 }
   const win = document.getElementById("win");
@@ -168,13 +154,12 @@ window.setState = function (s) {
     let body;
     if (isErr) {
       body = hl(l.slice(0, D.col0)) + `<span class="sq">${hl(l.slice(D.col0, D.col1))}</span>` + hl(l.slice(D.col1));
-      if (withTT) html += `<div class="lens"><span></span>🔍 TypeTangle: ${esc(D.headline)}</div>`;
     } else body = hl(l);
     const m = marked[idx];
     const mc = m ? ` m-${css(m.kind)}${m.fresh ? " fresh" : ""}` : "";
     html += `<div class="row${isErr ? " err" : ""}${mc}"><span class="ln">${D.first + idx + 1}</span><span class="code">${body || "&nbsp;"}</span></div>`;
   });
-  const top = 10 + (D.errIdx + 1) * 20 + (withTT ? 18 : 0) + 8;
+  const top = 10 + (D.errIdx + 1) * 20 + 8;
   if (s.hover) {
     if (!withTT) {
       const nl = D.native.split("\n");
@@ -183,11 +168,7 @@ window.setState = function (s) {
       html += `<div class="hv native${wall ? " wall" : ""}" style="top:${top}px"><div class="blk dump"><pre>${esc(D.native)}</pre><span class="tagx q">Which property is wrong?</span><span class="sticker">🤯</span><span class="tagx">${tag}</span></div></div>`;
       html += `<div class="hide" style="top:${top + (wall ? 318 : s.spot ? 175 : 150)}px">…and ${D.issues.length - 1} more problems are hiding behind this one. TypeScript usually reports one at a time.</div>`;
     } else {
-      const pills = Object.keys(counts).map((k) => `<span class="pill ${css(k)}">${counts[k]} ${NAME[k] || k}</span>`).join("");
-      const rows = D.issues.map((i, n) => rowHtml(i).replace('class="r"', `class="r${n < s.rows ? " on" : ""}${s.fresh && n === s.rows - 1 ? " fresh" : ""}"`)).join("");
-      html += `<div class="hv with" style="top:${top}px"><div class="tt">
-        <div class="hd"><svg viewBox="-6 8 212 156"><use href="#catHead"/></svg><span class="t">TypeTangle</span><span class="pill all">${D.issues.length} differences</span>${pills}<span class="lk">Copy report · Report a problem</span></div>
-        <div class="pth">▸ ${esc(D.root)}</div>${rows}</div></div>`;
+      html += `<div class="hv real" style="top:${top}px"><div class="diag"><pre>${esc(D.native.split("\n").slice(0, 3).join("\n"))}</pre></div><div class="md">${D.hover}</div></div>`;
     }
   }
   const edEl = document.getElementById("ed"); edEl.className = "ed" + (s.spot ? " spot" : ""); edEl.innerHTML = html;

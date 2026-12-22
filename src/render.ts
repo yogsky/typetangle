@@ -292,7 +292,7 @@ function hoverMarkdownBody(e: Explained, offset?: number): string {
   const rootName = e.rootLabel?.split(":")[0];
   const body = scoped ? alsoLine : hoverRows(shown, e.rootLabel).join("  \n");
   return [
-    `**TypeTangle** · ${scoped ? `${plural(issues.length, "difference")}${rootName ? ` in \`${rootName}\`` : ""}` : headline(e)} · [Copy report](command:typetangle.copyReport?${encodeURIComponent(JSON.stringify([e.fileName, e.start]))} "Copy a plain-text report for a PR, Slack or an AI assistant") · [Report a problem](command:typetangle.reportIssue?${encodeURIComponent(JSON.stringify([e.fileName, e.start]))} "Open a pre-filled issue. Nothing is sent until you submit it")`,
+    `**TypeTangle** · ${scoped ? `${plural(issues.length, "difference")}${rootName ? ` in \`${rootName}\`` : ""}` : headline(e)} · [Copy report](command:typetangle.copyReport?${encodeURIComponent(JSON.stringify([e.fileName, e.start]))} "Copy a plain-text report for a PR, Slack or an AI assistant") · [Report a problem](command:typetangle.reportIssue?${encodeURIComponent(JSON.stringify([e.fileName, e.start]))} "Copy the report to your clipboard and open a blank issue. Review it before you paste")`,
     ...(sharedHoverNote ? [`_${sharedHoverNote.replace(/[_*]/g, "")}_`] : []),
     "",
     body,
@@ -351,7 +351,7 @@ export function panelHtml(items: PanelItem[], fileLabel: string): string {
   const cards = items
     .map(({ explained: e, codeLine, active, index, lineAt }) => {
       const link = (loc: Loc | undefined, text: string, cls = "goto") =>
-        loc ? `<a class="${cls}" data-file="${html(loc.file)}" data-start="${loc.start}" title="Go to source">${text}</a>` : text;
+        loc ? `<button type="button" class="${cls}" data-file="${html(loc.file)}" data-start="${loc.start}" title="${cls === "goto" ? "Go to source" : "Go to the expected type"}"${cls === "goto" ? "" : ' aria-label="Go to the expected type"'}>${text}</button>` : text;
       const notes = new Set(e.result.issues.map((i) => noteOf(i) ?? ""));
       const shared = notes.size === 1 && [...notes][0] ? [...notes][0]! : undefined; // the same note on every row is said once
       const lineOfIssue = (i: Issue) => {
@@ -403,7 +403,7 @@ export function panelHtml(items: PanelItem[], fileLabel: string): string {
           })
           .join("");
       return `<section class="card${active ? " active" : ""}" data-index="${index}">
-  <header><a class="jump" data-index="${index}">${multi ? `lines ${lo}-${hi}` : `line ${e.line}`}</a><code class="src">${e.ranges.length > 1 ? `TypeScript reports ${e.ranges.length} separate errors here` : html(codeLine.trim().slice(0, 90))}</code><span class="count">${headline(e)}</span></header>
+  <header><button type="button" class="jump" data-index="${index}" title="Go to the error">${multi ? `lines ${lo}-${hi}` : `line ${e.line}`}</button><code class="src">${e.ranges.length > 1 ? `TypeScript reports ${e.ranges.length} separate errors here` : html(codeLine.trim().slice(0, 90))}</code><span class="count">${headline(e)}</span></header>
   <table><thead><tr><th></th><th>Property</th><th>Actual</th><th>Expected</th></tr></thead>${rows}</table>
   <footer>${[shared ?? "", matchedPhrase(e.result.matched), e.overloaded ? "overloaded call, compared against one overload" : ""].filter(Boolean).join(" · ")}<details><summary>Original diagnostic</summary><pre>${html(e.native.split("\n").slice(0, 6).join("\n"))}</pre></details></footer>
 </section>`;
@@ -417,7 +417,9 @@ h2{font-size:12px;font-weight:600;color:var(--dim);margin:0 0 10px}
 .card{container-type:inline-size;background:var(--card);border:1px solid var(--line);border-radius:6px;margin-bottom:10px;overflow:hidden}
 .card.active{border-color:var(--info)}
 header{display:flex;gap:10px;align-items:center;padding:7px 10px;border-bottom:1px solid var(--line)}
-.jump{color:var(--info);cursor:pointer;font-family:var(--mono);font-size:12px}
+button{background:none;border:0;padding:0;margin:0;font:inherit;letter-spacing:inherit;color:inherit;text-align:left;cursor:pointer}
+button:focus-visible,summary:focus-visible{outline:1px solid var(--vscode-focusBorder,#007fd4);outline-offset:2px;border-radius:2px}
+.jump{color:var(--info);font-family:var(--mono);font-size:12px}
 .src{flex:1;color:var(--dim);font-family:var(--mono);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .rl{color:var(--dim);font-size:11px;font-weight:400;margin-left:8px}
 .count{font-weight:600;color:var(--err);white-space:nowrap}
@@ -447,11 +449,11 @@ tr.cl{border-top:1px solid color-mix(in srgb,var(--fg) 30%,transparent)}
   td.span{grid-column:2 / 4;grid-row:2;padding-top:0;padding-bottom:6px}
   .act::before,.exp::before{content:attr(data-l) " ";color:var(--dim);font-size:11px}
 }
-a.goto{color:inherit;cursor:pointer;text-decoration:none}a.goto:hover{color:var(--info);text-decoration:underline}
+.goto:hover{color:var(--info);text-decoration:underline}
 .pre{color:var(--dim);font-weight:400}
 .t-str{color:var(--vscode-debugTokenExpression-string,#ce9178)}.t-num{color:var(--vscode-debugTokenExpression-number,#b5cea8)}
 .t-kwstr{color:var(--vscode-symbolIcon-stringForeground,#ce9178)}.t-kwnum{color:var(--vscode-symbolIcon-numberForeground,#b5cea8)}.t-bool{color:var(--vscode-symbolIcon-booleanForeground,#569cd6)}
-.t-nil{color:var(--warn)}.t-kw{color:inherit}a.type{color:var(--dim);font-size:11px;text-decoration:none}
+.t-nil{color:var(--warn)}.t-kw{color:inherit}.goto.type{color:var(--dim);font-size:11px;text-decoration:none}
 code{font-family:var(--mono);font-size:12px}.arrow{color:var(--dim)}.note{color:var(--dim);font-size:11px}
 footer{padding:5px 10px;color:var(--dim);font-size:11px;border-top:1px solid var(--line)}
 details{display:inline-block;margin-left:10px}summary{cursor:pointer}pre{white-space:pre-wrap;color:var(--dim);margin:4px 0 0}

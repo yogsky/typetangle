@@ -2,18 +2,11 @@
   <img src="media/banner.png" alt="TypeTangle: Untangle your type errors." width="100%">
 </p>
 
-<p align="center">
-  <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-19E3FF?style=flat-square&labelColor=03030F">
-  <img alt="VS Code extension" src="https://img.shields.io/badge/VS%20Code-extension-B44CFF?style=flat-square&labelColor=03030F">
-  <img alt="Works with TypeScript and React" src="https://img.shields.io/badge/works%20with-TypeScript%20%26%20React-19E3FF?style=flat-square&labelColor=03030F">
-  <img alt="PRs welcome" src="https://img.shields.io/badge/PRs-welcome-B44CFF?style=flat-square&labelColor=03030F">
-</p>
+When TypeScript rejects a big object, the reason is often buried in a nested chain that names one property and cuts off the rest. TypeTangle turns that into readable paths: what's missing, what's mismatched, and what was expected, right where you hover the error.
 
-When TypeScript rejects a big object, it names **one** problem, buried in a nested chain, and cuts the rest off with "…and 7 more". TypeTangle finds **all** of them and shows each as a path from the root with what you wrote next to what was expected, right where you hover the error.
+![Illustration: TypeScript's nested error next to TypeTangle's list of differences](media/typetangle-demo.gif)
 
-![TypeScript's single error next to TypeTangle's full list](media/typetangle-demo.gif)
-
-*Stylized recording. The text is real output from TypeScript 5.9 and TypeTangle.*
+*Illustration built from real TypeScript 5.9 and TypeTangle output. It is not a screen recording of VS Code.*
 
 ## Install
 
@@ -23,66 +16,69 @@ Get [TypeTangle from the VS Code Marketplace](https://marketplace.visualstudio.c
 code --install-extension EdenViz.typetangle
 ```
 
-## What TypeTangle adds
+## Try it in 10 seconds
 
-- **Every error at once.** Missing properties, wrong types and likely typos (`pass` vs `password`) in one list.
-- **Readable paths.** `customer.address.geo.lng`, with what you wrote next to what was expected.
-- **Smart union and array matching.** Compares against the closest union member and points at the exact bad element (`items[2].price`).
-- **One click to fix or share.** Jump to the property or expected type, or copy a clean report for a PR or AI chat.
+Paste this into a `.ts` file, then hover `user` on the last line:
 
-## See it on real errors
+```ts
+type User = {
+  id: number;
+  name: string;
+  address: { city: string; zip: string };
+  tags: string[];
+};
 
-### A response that does not match the type
+const response = {
+  id: "42",
+  name: "Ada",
+  address: { city: "London" },
+  tags: ["math", 2],
+};
 
-![API response versus the expected type](media/ui-hover.png)
+export const user: User = response;
+```
 
-### A zod schema versus what your backend returns
+You should see three differences: `id`, `address.zip` and `tags[1]`.
 
-![zod schema versus an API shape](media/ui-zod.png)
+By default TypeTangle stays quiet on a simple error with a single difference, where TypeScript's own message is enough. Set `typetangle.minDifferences` to `1` to explain those too.
 
-### A big union: it picks the member you meant
+## The panel: actual next to expected
 
-![Action union](media/ui-union.png)
+![Preview of the TypeTangle panel with Actual and Expected columns](media/ui-panel.png)
 
-### React props: hover one, see the rest
+## Generic-heavy types
 
-![React props](media/ui-react.png)
+![Preview of a react-hook-form error explained in the hover](media/ui-form.png)
 
-### react-hook-form and other generic-heavy types
+*Both images are previews rendered from real TypeTangle output, not VS Code screenshots.*
 
-![react-hook-form control](media/ui-form.png)
+## Features
 
-## What you get
+- **Readable paths** such as `customer.address.geo.lng`, with what you wrote and what was expected.
+- **Missing properties, mismatched types and likely typos** in one list.
+- **Unions** are compared against the closest union member. **Array literals** name the element, like `items[2].price`.
+- **Jump to source** from a path, or **share** a plain-text report.
+- **Bottom panel** (the TypeTangle tab), usable with the keyboard.
+- Optional end-of-line summary and CodeLens, both off by default.
 
-- **Hover** on the red squiggle: every difference, below TypeScript's own message.
-- **TypeTangle tab in the bottom panel**: Actual and Expected side by side.
+## Limits, privacy and testing
 
-![The TypeTangle tab in the bottom panel](media/ui-panel.png)
-
-- **Copy report**: the whole diff as plain text.
-- **End-of-line summary** (optional, off by default).
+- It explains type mismatches: properties, unions, arrays, function parameters, JSX and call arguments. Other errors are left to TypeScript.
+- Analysis uses the bundled TypeScript (5.9). The hover says so if your project uses another minor version.
+- Overloaded calls are compared against one overload, and TypeTangle says so.
+- Very deep or large types can be marked "analysis incomplete".
+- When a later JSX spread may override an attribute, TypeTangle does not judge that attribute.
+- Analysis runs on your machine, on the extension host. Very large projects may feel a pause while it re-checks.
+- **Privacy:** no telemetry, and your code is not uploaded. **Report a problem** copies a report to your clipboard and opens a blank GitHub issue; you decide what to paste.
+- Tested with unit, fuzz, stress and extension smoke tests.
 
 ## Settings
 
 | Setting | Default | What it does |
 |---|---|---|
-| `typetangle.minDifferences` | 2 | Stay quiet on simple errors: explain only when there are at least this many differences, or TypeScript cut its own message short. `1` explains everything |
+| `typetangle.minDifferences` | 2 | Explain an error only when it has at least this many differences, or TypeScript cut its own message short or buried it in a long one |
 | `typetangle.inline` | off | Short summary at the end of an explained error line |
 | `typetangle.codeLens` | off | A CodeLens above each explained error |
-
-## Good to know
-
-- **100% local.** No telemetry and no network calls.
-- **Focused on type mismatches**: properties, unions, arrays, function parameters, JSX and call arguments. Other errors, and simple one-line ones, are left to TypeScript.
-
-<details>
-<summary>Limits</summary>
-
-- Analysis uses the bundled TypeScript (5.9). The hover says so if your project uses another minor version.
-- Overloaded calls are compared against one overload, and TypeTangle says so.
-- Very deep or large types show "analysis incomplete" instead of a guess.
-
-</details>
 
 ## Feedback
 

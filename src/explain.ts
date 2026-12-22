@@ -122,6 +122,16 @@ function jsxElementOf(node: ts.Node): ts.JsxOpeningLikeElement | undefined {
   }
 }
 
+/** Whether spreading `expr` could set the prop `name`. Unknown shapes (any, generics, index signatures) count as "could". */
+function mayProvide(checker: ts.TypeChecker, expr: ts.Expression, name: string): boolean {
+  const check = (t: ts.Type): boolean => {
+    if (t.flags & (ts.TypeFlags.Any | ts.TypeFlags.Instantiable)) return true;
+    if (t.isUnion() || t.isIntersection()) return t.types.some(check);
+    return !!checker.getPropertyOfType(t, name) || !!checker.getIndexTypeOfType(t, ts.IndexKind.String);
+  };
+  return check(checker.getTypeAtLocation(expr));
+}
+
 /** Works out which two types the error is really about. Returns undefined when the shape isn't supported. */
 function resolvePair(program: ts.Program, node: ts.Node): Pair | undefined {
   const checker = program.getTypeChecker();
@@ -134,10 +144,12 @@ function resolvePair(program: ts.Program, node: ts.Node): Pair | undefined {
     const attrs = jsx.attributes.properties;
     const seen = new Set<string>();
     const parts: { source: ts.Type; target: ts.Type; path: string; sourceSym?: ts.Symbol; targetSym?: ts.Symbol; node?: ts.Expression }[] = [];
-    for (const a of attrs) {
+    for (const [index, a] of attrs.entries()) {
       if (!ts.isJsxAttribute(a)) continue;
       const name = ts.isIdentifier(a.name) ? a.name.text : a.name.getText();
       seen.add(name);
+      // A later spread may replace this value, so blaming the attribute could be wrong. Stay quiet about it.
+      if (attrs.slice(index + 1).some((later) => ts.isJsxSpreadAttribute(later) && mayProvide(checker, later.expression, name))) continue;
       const prop = checker.getPropertyOfType(propsType, name);
       if (!prop) continue;
       // The checker gives string-literal and bare (`<X disabled />`) attributes no type of their own, but types the name node.
