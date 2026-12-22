@@ -33,7 +33,7 @@
   },
   "displayName": "TypeTangle - TypeScript type error explorer",
   "description": "Untangle your type errors. TypeTangle lists every missing or mismatched property when TypeScript rejects a big type, instead of one nested error chain.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publisher": "EdenViz",
   "engines": {
     "vscode": "^1.90.0"
