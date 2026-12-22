@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.3
+
+- Icon: transparent outer background, higher resolution.
+- Tighter README.
+
 ## 0.2.2
 
 - Plain hyphen in the extension name.

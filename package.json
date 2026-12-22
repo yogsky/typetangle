@@ -33,7 +33,7 @@
   },
   "displayName": "TypeTangle - Untangle TypeScript type errors",
   "description": "Turn nested type errors into readable paths: what's missing, what's mismatched, and what was expected.",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "publisher": "EdenViz",
   "engines": {
     "vscode": "^1.90.0"
