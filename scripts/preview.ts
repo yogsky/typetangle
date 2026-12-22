@@ -50,13 +50,13 @@ export function scene(file: string, which: number, opts: { hover: boolean; out: 
     .map((i) => {
       const [ch, color] = col[i.kind];
       const where = `<b><code>${esc(clipPath(displayPath(i)))}</code></b>`;
-      const note = noteOf(i) ? ` — <i>${esc(noteOf(i)!)}</i>` : "";
+      const note = noteOf(i) ? ` - <i>${esc(noteOf(i)!)}</i>` : "";
       const param = paramOf(i);
       const body =
         param ? `${where} takes ${c(`${param.name}: ${i.expected}`)}, but is called with ${c(i.actual ?? "?")}` :
-        i.kind === "rename" ? `${where} possible typo — rename to ${c(i.expected)}? (${c(i.actual ?? "?")})` :
-        i.kind === "missing" ? `${where} is missing — expected ${c(i.expected)}` :
-        i.kind === "maybe-undefined" ? `${where} may be <code>undefined</code> — expected ${c(i.expected)}` :
+        i.kind === "rename" ? `${where} possible typo - rename to ${c(i.expected)}? (${c(i.actual ?? "?")})` :
+        i.kind === "missing" ? `${where} is missing - expected ${c(i.expected)}` :
+        i.kind === "maybe-undefined" ? `${where} may be <code>undefined</code> - expected ${c(i.expected)}` :
         i.kind === "unknown-prop" ? `${where} ${i.expected === "{…}" ? "is not expected here" : `is not a property of ${c(i.expected)}`}` :
         `${where} ${c(i.actual ?? "?")} → ${c(i.expected)}`;
       const long = clipPath(displayPath(i)).length > 38;

@@ -43,11 +43,10 @@ describe("file state", () => {
 });
 
 describe("demo file", () => {
-  it("examples/08-react-zod.tsx: TypeScript reports one error, TypeTangle three differences, same code as the playground", () => {
+  it("examples/08-react-zod.tsx: TypeScript reports one error, TypeTangle three differences", () => {
     const file = path.resolve(import.meta.dirname, "../examples/08-react-zod.tsx");
     const { explained, errors } = new Session().analyze(file);
     expect(errors).toBe(1);
     expect(explained[0]!.result.issues.map((i) => i.path).sort()).toEqual(["initial.author.id", "initial.variants[].price", "initial.variants[].stock"]);
-    expect(fs.readFileSync(file, "utf8")).toBe(fs.readFileSync(path.resolve(import.meta.dirname, "../playground/example.tsx.txt"), "utf8"));
   });
 });

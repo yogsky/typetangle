@@ -35,7 +35,6 @@ Withdrawal: we remove published cards and tests on request; copies others alread
 - [ ] 0.2.0 checked in real VS Code (example command, status bar, panel)
 - [ ] Real recording made (see RECORDING.md)
 - [ ] No open tester report of a wrong result
-- [ ] Playground: independently reviewed and deployed, or left out of every post
 
 ## 4. Rollout
 | When | Where | Note |

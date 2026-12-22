@@ -65,4 +65,3 @@ index signatures, recursive types (cycle guard), excess properties with "did you
     npm run package     # builds typetangle.vsix
     npm run stress      # huge generated types with a known set of mistakes
     npm run smoke       # real bundle against a fake vscode
-    npm run playground:check   # browser playground, see playground/README.md

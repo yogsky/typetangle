@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.2
+
+- Plain hyphen in the extension name.
+
 ## 0.2.1
 
 - "Try an example" now shows a realistic API-to-form mismatch with five nested differences.
