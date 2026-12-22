@@ -225,7 +225,7 @@ function hoverDetail(i: Issue): string {
   }
 }
 
-/** One problem: glyph, linked path label, then the detail on the same line, or on the next one when it would not fit. */
+/** One problem, one line: glyph, linked path label, detail. */
 function hoverRow(i: Issue, label: string, indent: string): string {
   const g = GLYPH[i.kind];
   const mark = `<span style="color:${g.color};">${g.ch}</span>`;
@@ -235,8 +235,7 @@ function hoverRow(i: Issue, label: string, indent: string): string {
   const prefix = split ? `<span style="color:var(--vscode-descriptionForeground,#8b8b8b);">${mdEsc(split[1]!)}</span>` : "";
   const text = `**${mdEsc(split ? split[2]! : label)}**`;
   const where = prefix + (go ? `[${text}](${gotoUri(go)} "Go to the property")` : text);
-  const long = label.length + plainDetail(i).length > 60 || paramOf(i) !== undefined || i.kind === "rename";
-  return `${indent}${mark} ${where}${long ? `  \n${indent}${INDENT}` : " "}${hoverDetail(i)}`;
+  return `${indent}${mark} ${where} ${hoverDetail(i)}`;
 }
 
 const topKey = (i: Issue) => {
@@ -256,7 +255,7 @@ function hoverRows(issues: Issue[], rootLabel?: string): string[] {
   const out: string[] = [];
   if (rootLabel && issues.length > 1) out.push(`**${mdEsc(midClip(rootLabel, 60))}**`);
   // One flat list of full paths from the root; problems under the same top-level property stay adjacent.
-  for (const list of groupIssues(issues).values()) for (const i of list) out.push(hoverRow(i, clipPath(displayPath(i), 56), ""));
+  for (const list of groupIssues(issues).values()) for (const i of list) out.push(hoverRow(i, clipPath(displayPath(i), Math.max(36, 84 - plainDetail(i).length)), ""));
   return out;
 }
 

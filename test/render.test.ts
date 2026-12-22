@@ -282,3 +282,16 @@ describe("what you actually wrote", () => {
     expect(r.notIn![0]!.result.issues[0]!.actual).toBe('"owner"');
   });
 });
+
+describe("hover rows stay on one line", () => {
+  const e = runCases({
+    long: `type C = { organizationDisplayNameForInvoicesAndLegalDocuments: string; defaultNotificationDeliveryPreferences: { emailDigestFrequencyInHours: number } };
+declare const src: { organizationDisplayNameForInvoicesAndLegalDocuments: number; defaultNotificationDeliveryPreferences: { emailDigestFrequencyInHours: string } };
+const config: C = src;`,
+  }).long![0]!;
+  it("puts the name and the types on the same row, even for long names", () => {
+    const rows = hoverMarkdown(e).split("\n").filter((l) => l.includes("$(error)"));
+    expect(rows).toHaveLength(2);
+    for (const row of rows) expect(row).toContain("→");
+  });
+});

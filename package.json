@@ -34,7 +34,7 @@
   "displayName": "TypeTangle - TypeScript type error explorer",
   "description": "Untangle your type errors. TypeTangle lists every missing or mismatched property when TypeScript rejects a big type, instead of one nested error chain.",
   "version": "0.1.0",
-  "publisher": "local",
+  "publisher": "EdenViz",
   "engines": {
     "vscode": "^1.90.0"
   },
@@ -92,7 +92,7 @@
           "type": "number",
           "default": 2,
           "minimum": 1,
-          "description": "Only explain an error when it has at least this many differences. 1 explains every error, even simple ones."
+          "description": "Only explain an error when it has at least this many differences (or TypeScript itself cut its message short). 1 explains every error, even simple ones."
         },
         "typetangle.inline": {
           "type": "boolean",
@@ -114,6 +114,7 @@
     "diff",
     "assignability",
     "react",
+    "zod",
     "hover",
     "vscode-extension",
     "developer-tools",
