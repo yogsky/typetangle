@@ -14,6 +14,11 @@ const settings = {};
 const messages = [];
 const opened = [];
 let clipboard = "";
+let statusItem;
+const commandsRun = [];
+const globals = new Map();
+const storage = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "tt-storage-"));
+const prompts = [];
 let jumps = 0;
 const fake = {
   Position, Range, EventEmitter, StatusBarAlignment: { Left: 1 }, ThemeColor: class { constructor(id) { this.id = id; } },
@@ -22,21 +27,22 @@ const fake = {
   window: {
     activeTextEditor: undefined,
     createOutputChannel: () => ({ appendLine() {}, dispose() {} }),
-    createStatusBarItem: () => ({ show() { this.shown = true; }, hide() {}, dispose() {} }),
+    createStatusBarItem: () => (statusItem = { show() { this.shown = true; }, hide() {}, dispose() {} }),
     createTextEditorDecorationType: () => ({ dispose() {} }),
     registerWebviewViewProvider: (id, p) => { reg.view = p; return disp; },
     onDidChangeActiveTextEditor: () => disp, onDidChangeTextEditorSelection: () => disp,
-    showInformationMessage: (m) => { messages.push(m); }, setStatusBarMessage: (m) => { messages.push(m); },
-    showTextDocument: () => { jumps++; },
+    showInformationMessage: (m, ...items) => { messages.push(m); if (items.length) prompts.push(m); return Promise.resolve(undefined); }, setStatusBarMessage: (m) => { messages.push(m); },
+    showTextDocument: async (d) => { jumps++; fake.window.activeTextEditor = { document: d, selection: { active: new Position(17, 14) }, setDecorations() {} }; },
   },
   workspace: {
     getConfiguration: () => ({ get: (k, d) => (k in settings ? settings[k] : d) }),
     onDidChangeTextDocument: (f) => { handlers.change = f; return disp; }, onDidSaveTextDocument: () => disp, onDidCloseTextDocument: (f) => { handlers.close = f; return disp; }, onDidChangeConfiguration: () => disp,
     createFileSystemWatcher: () => ({ onDidChange: () => disp, dispose() {} }),
-    openTextDocument: async () => { throw new Error("goto should not run in this test"); },
+    textDocuments: [],
+    openTextDocument: async (u) => { assert(u.startsWith(storage), "only the scratch example is opened: " + u); return makeDoc(u); },
     asRelativePath: (u) => path.basename(u.fsPath),
   },
-  commands: { registerCommand: (id, fn) => { reg.commands[id] = fn; return disp; }, executeCommand: () => {} },
+  commands: { registerCommand: (id, fn) => { reg.commands[id] = fn; return disp; }, executeCommand: (id) => { commandsRun.push(id); } },
   env: { clipboard: { writeText: async (t) => { clipboard = t; } }, openExternal: async (u) => { opened.push(u); } },
   Uri: { parse: (s) => s, file: (s) => s },
   languages: { registerHoverProvider: (_l, p) => { reg.hover = p; return disp; }, registerCodeLensProvider: (_l, p) => { reg.lens = p; return disp; } },
@@ -65,7 +71,9 @@ const visible = (s) => s.replace(/<[^>]*>/g, "").replace(/\[([^\]]*)\]\([^)]*\)/
   const doc = makeDoc(path.join(dir, "01-order-api.ts"));
   const editor = { document: doc, selection: { active: new Position(25, 14) }, setDecorations: (_t, d) => decorations.push(d) };
   fake.window.activeTextEditor = editor;
-  require("../dist/extension.cjs").activate({ subscriptions: [], extensionPath: path.resolve(__dirname, ".."), extension: { packageJSON: require("../package.json") } });
+  const context = { globalStorageUri: { fsPath: storage }, globalState: { get: (k) => globals.get(k), update: async (k, v) => { globals.set(k, v); } }, extensionPath: path.resolve(__dirname, ".."), extension: { packageJSON: require("../package.json") }, subscriptions: [] };
+  const extension = require("../dist/extension.cjs");
+  extension.activate(context);
   await sleep(2500);
 
   // Defaults: hover and panel only. No end-of-line text, no CodeLens.
@@ -145,6 +153,44 @@ const visible = (s) => s.replace(/<[^>]*>/g, "").replace(/\[([^\]]*)\]\([^)]*\)/
   const last = decorations.at(-1);
   assert(last.length === 1 && /8 differences/.test(last[0].renderOptions.after.contentText), "inline text when enabled");
 
-  console.log("extension smoke test: OK  (hover, panel, report privacy, stale results, close, opt-in surfaces)");
+  // First use: asked once, never again.
+  assert.strictEqual(prompts.length, 1, "one welcome on first activation");
+  extension.activate(context);
+  await sleep(1500);
+  assert.strictEqual(prompts.length, 1, "no recurring nag");
+  reg.view.resolveWebviewView(view); // the second activation registered its own panel
+
+  // Status tells apart filtered, unexplained and clean.
+  settings.codeLens = false; settings.inline = false;
+  const st = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "tt-status-"));
+  for (const [name, source, expected] of [
+    ["clean.ts", "export const a: number = 1;\n", /^\$\(check\) TypeTangle$/],
+    ["simple.ts", "export const a: { x: number } = { x: 'no' };\n", /TS message covers it/],
+    ["other.ts", "export const a = missingName;\n", /not explained/],
+  ]) {
+    const file = path.join(st, name); fs.writeFileSync(file, source);
+    const d = makeDoc(file);
+    fake.window.activeTextEditor = { document: d, selection: { active: new Position(0, 0) }, setDecorations() {} };
+    handlers.change({ document: d, contentChanges: [{}] });
+    await sleep(1500);
+    assert.match(statusItem.text, expected, name);
+  }
+  assert(/type errors TypeTangle/.test(visible(html)) && html.includes('class="example"'), "panel explains the empty state and offers the example");
+
+  // Try an example: scratch file in extension storage, five differences, edits are never overwritten.
+  commandsRun.length = 0;
+  await reg.commands["typetangle.tryExample"]();
+  await sleep(2500);
+  const example = fake.window.activeTextEditor.document;
+  assert.strictEqual(path.dirname(example.fileName), storage, "written to extension storage, not a workspace");
+  assert(commandsRun.includes("editor.action.showHover"), "hover is opened for the person");
+  assert(/5 differences/.test(visible(reg.hover.provideHover(example, example.positionAt(example.getText().indexOf("data);"))).contents.value)));
+  fs.writeFileSync(example.fileName, "// my edits\n");
+  fake.workspace.textDocuments = [{ uri: { fsPath: example.fileName }, isDirty: true }];
+  await reg.commands["typetangle.tryExample"]();
+  assert.strictEqual(fs.readFileSync(example.fileName, "utf8"), "// my edits\n", "unsaved edits are left alone");
+  fs.rmSync(st, { recursive: true, force: true }); fs.rmSync(storage, { recursive: true, force: true });
+
+  console.log("extension smoke test: OK  (hover, panel, report privacy, stale results, close, opt-in surfaces, first use, status, example)");
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

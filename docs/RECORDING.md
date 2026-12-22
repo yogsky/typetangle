@@ -1,14 +1,29 @@
-# To do: record a real demo
+# Record the 15-second demo
 
-`media/typetangle-demo.gif` is an illustration. Replace it with a real capture from VS Code.
+**Nothing has been recorded yet.** `media/typetangle-demo.gif` is still an illustration.
 
-**Setup:** default dark theme, default TypeTangle settings, font size 16+, window about 1200×750, the "Try it" snippet from the README in a `.ts` file.
+## Set up (once)
+1. `cd ~/Dev/typetangle && npm run package && code --install-extension typetangle.vsix --force`
+2. `cd examples && npm install`, then `code .` (open the `examples` folder itself).
+3. Disable other error formatters (Pretty TypeScript Errors, Error Lens) for this window.
+4. Default dark theme, default TypeTangle settings, font size 16, window about 1200×750, sidebar and minimap hidden.
+5. Open `08-react-zod.tsx`, wait for the red squiggle under `initial` (bottom), and check the status bar reads **TypeTangle: 1 explained**. Dismiss any notification.
 
-About 12 seconds:
+## Rehearse
+Hover `initial`. You should see TypeScript's message (it explains `author.id` only) and, in the same hover, TypeTangle with **3 differences**. If TypeTangle is below the fold, scroll inside the hover. If it does not match this, stop and report it instead of recording.
 
-1. First frame: red squiggle with the hover already open on TypeScript's message.
-2. Scroll the same hover to TypeTangle's list (3 differences).
-3. Click a path and land on the property.
-4. Fix `id: "42"` to `id: 42` and hover again: 2 differences.
+## Record
+macOS: `Cmd+Shift+5` → Record Selected Portion → drag over the editor.
 
-After recording, save it as `media/typetangle-demo.gif` and update the caption under it in the README.
+| Time | Action |
+|---|---|
+| 0–3 s | Hover `initial`. Hold on TypeScript's message. |
+| 3–7 s | Scroll to TypeTangle's three paths. Hold. |
+| 7–9 s | Click `initial.variants[].price` to jump to the schema line. |
+| 9–13 s | Change `price: z.string()` to `z.number()`, `id: z.string()` to `z.number()`, and remove `.optional()`. |
+| 13–15 s | Squiggle gone, status bar shows `✓ TypeTangle`. |
+
+Type the fixes, don't cut them out. Undo (`Cmd+Z`) before closing so the file stays as it was.
+
+## After
+Trim to 15 seconds, save the video for LinkedIn. For the README, convert to `media/typetangle-demo.gif` (for example `ffmpeg -i demo.mov -vf "fps=12,scale=1000:-1" demo.gif`) and replace the "illustration" caption.

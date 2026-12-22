@@ -347,7 +347,7 @@ function pathHtml(label: string): string {
 }
 
 /** Body of the panel webview. Uses VS Code theme variables, with dark fallbacks for standalone previews. */
-export function panelHtml(items: PanelItem[], fileLabel: string): string {
+export function panelHtml(items: PanelItem[], fileLabel: string, note = "No type errors in"): string {
   const cards = items
     .map(({ explained: e, codeLine, active, index, lineAt }) => {
       const link = (loc: Loc | undefined, text: string, cls = "goto") =>
@@ -409,7 +409,7 @@ export function panelHtml(items: PanelItem[], fileLabel: string): string {
 </section>`;
     })
     .join("\n");
-  const empty = `<p class="empty">Nothing to untangle in <b>${html(fileLabel)}</b> 🎉</p>`;
+  const empty = `<p class="empty">${html(note)} <b>${html(fileLabel)}</b></p><p><button type="button" class="example">Try an example</button></p>`;
   return `<style>
 :root{--bg:var(--vscode-panel-background,#1e1e1e);--fg:var(--vscode-foreground,#ccc);--dim:var(--vscode-descriptionForeground,#8b8b8b);--line:var(--vscode-panel-border,#383838);--card:var(--vscode-editor-background,#1f1f1f);--err:var(--vscode-editorError-foreground,#f14c4c);--warn:var(--vscode-editorWarning-foreground,#cca700);--info:var(--vscode-textLink-foreground,#4daafc);--mono:var(--vscode-editor-font-family,Menlo,Consolas,monospace)}
 body{background:var(--bg);color:var(--fg);font:13px/1.5 var(--vscode-font-family,system-ui,sans-serif);margin:0;padding:10px 14px}
@@ -418,6 +418,7 @@ h2{font-size:12px;font-weight:600;color:var(--dim);margin:0 0 10px}
 .card.active{border-color:var(--info)}
 header{display:flex;gap:10px;align-items:center;padding:7px 10px;border-bottom:1px solid var(--line)}
 button{background:none;border:0;padding:0;margin:0;font:inherit;letter-spacing:inherit;color:inherit;text-align:left;cursor:pointer}
+.example{cursor:pointer;background:var(--vscode-button-background,#0e639c);color:var(--vscode-button-foreground,#fff);border:0;border-radius:2px;padding:4px 12px;font:inherit}
 button:focus-visible,summary:focus-visible{outline:1px solid var(--vscode-focusBorder,#007fd4);outline-offset:2px;border-radius:2px}
 .jump{color:var(--info);font-family:var(--mono);font-size:12px}
 .src{flex:1;color:var(--dim);font-family:var(--mono);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -439,8 +440,9 @@ tr.cl{border-top:1px solid color-mix(in srgb,var(--fg) 30%,transparent)}
 
 @container (max-width:640px){
   thead{display:none}
-  tr{display:grid;grid-template-columns:118px 1fr 1fr;column-gap:4px}
-  tr.root{display:block}
+  tr{display:grid;grid-template-columns:140px 1fr 1fr;column-gap:4px}
+  table,tbody{display:block;width:100%}
+  tr.root,tr.root td{display:block}
   td{border-bottom:0;padding:3px 10px}
   .kind{grid-column:1;grid-row:1}
   .path{grid-column:2 / 4;grid-row:1;width:auto;max-width:none;padding-right:10px}

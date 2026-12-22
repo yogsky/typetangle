@@ -4,9 +4,12 @@ import ts from "typescript";
 import * as vscode from "vscode";
 import { Session } from "./session.ts";
 import { formatReport, type Explained } from "./explain.ts";
+import { EXAMPLE_FILE, EXAMPLE_SOURCE } from "./example.ts";
+import { emptyNote, fileState, statusText, type FileState } from "./status.ts";
 import { headline, hoverMarkdown, inlineText, panelHtml, worthShowing, type PanelItem } from "./render.ts";
 
 const LANGS = ["typescript", "typescriptreact"];
+const WELCOMED = "typetangle.welcomed";
 
 /** TypeScript version the project itself uses (nearest node_modules/typescript), cached per directory. */
 const projectTsCache = new Map<string, string | undefined>();
@@ -42,7 +45,7 @@ const minor = (v: string) => v.split(".").slice(0, 2).join(".");
 export function activate(context: vscode.ExtensionContext) {
   const session = new Session(path.join(context.extensionPath, "dist", "lib"));
   // Results remember the document version and the workspace edit count they were computed from; anything older is never shown or acted on.
-  const results = new Map<string, { version: number; epoch: number; list: Explained[] }>();
+  const results = new Map<string, { version: number; epoch: number; list: Explained[]; state: FileState }>();
   let epoch = 0;
   let hoverEpoch = 0;
   let pending = false;
@@ -51,12 +54,13 @@ export function activate(context: vscode.ExtensionContext) {
     return r && r.version === doc.version && r.epoch === epoch ? r.list : undefined;
   };
   const current = (doc: vscode.TextDocument) => stored(doc) ?? [];
+  const stateOf = (doc: vscode.TextDocument): FileState => results.get(doc.uri.toString())?.state ?? { kind: "clean" };
   const output = vscode.window.createOutputChannel("TypeTangle");
   const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 0);
   status.command = "typetangle.showPanel";
   const inlineDeco = vscode.window.createTextEditorDecorationType({ after: { margin: "0 0 0 2em" } });
   const lensEmitter = new vscode.EventEmitter<void>();
-  const panel = new PanelProvider(stored, (doc, pos) => reveal(doc, pos), (file, start) => void goto(file, start));
+  const panel = new PanelProvider(stored, stateOf, (doc, pos) => reveal(doc, pos), (file, start) => void goto(file, start), () => void tryExample());
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const config = () => vscode.workspace.getConfiguration("typetangle");
@@ -68,14 +72,17 @@ export function activate(context: vscode.ExtensionContext) {
   function compute(doc: vscode.TextDocument) {
     const t0 = Date.now();
     let list: Explained[] = [];
+    let state: FileState = { kind: "failed" };
     try {
       syncText(doc);
       const min = config().get<number>("minDifferences", 2);
-      list = session.explain(doc.fileName).filter((e) => worthShowing(e, min));
+      const { explained, errors } = session.analyze(doc.fileName);
+      list = explained.filter((e) => worthShowing(e, min));
+      state = fileState(list.length, explained.length, errors);
     } catch (err) {
       output.appendLine(`TypeTangle failed on ${doc.fileName}: ${(err as Error).stack ?? err}`);
     }
-    results.set(doc.uri.toString(), { version: doc.version, epoch, list });
+    results.set(doc.uri.toString(), { version: doc.version, epoch, list, state });
     output.appendLine(`${doc.fileName}: ${list.length} explained in ${Date.now() - t0}ms`);
   }
 
@@ -96,9 +103,13 @@ export function activate(context: vscode.ExtensionContext) {
         })
       : [];
     editor.setDecorations(inlineDeco, decorations);
-    status.text = list.length ? `$(search) TypeTangle: ${list.length} explained` : `$(check) TypeTangle`;
-    status.tooltip = list.length ? "Open the TypeTangle panel" : "Nothing to untangle in this file";
-    status.show();
+    // While a re-check is pending there is nothing truthful to say yet: keep what was there.
+    if (stored(editor.document)) {
+      const label = statusText(stateOf(editor.document));
+      status.text = label.text;
+      status.tooltip = label.tooltip;
+      status.show();
+    }
     lensEmitter.fire();
     panel.update(editor);
   }
@@ -143,6 +154,33 @@ export function activate(context: vscode.ExtensionContext) {
 
   function reveal(doc: vscode.TextDocument, pos: vscode.Position) {
     void vscode.window.showTextDocument(doc, { selection: new vscode.Range(pos, pos), preserveFocus: false });
+  }
+
+  /** Opens a scratch file with a known five-difference error. It lives in the extension's own storage, never the workspace. */
+  async function tryExample() {
+    void context.globalState.update(WELCOMED, true);
+    const file = path.join(context.globalStorageUri.fsPath, EXAMPLE_FILE);
+    const open = vscode.workspace.textDocuments.find((d) => d.uri.fsPath === file);
+    // Never overwrite edits the person is in the middle of.
+    if (!open?.isDirty) {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, EXAMPLE_SOURCE);
+    }
+    const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(file));
+    const at = doc.positionAt(Math.max(0, doc.getText().indexOf("data);")));
+    await vscode.window.showTextDocument(doc, { selection: new vscode.Range(at, at), preview: false });
+    refresh(vscode.window.activeTextEditor, 0);
+    setTimeout(() => {
+      if (vscode.window.activeTextEditor?.document.uri.fsPath === file) void vscode.commands.executeCommand("editor.action.showHover");
+    }, 800);
+  }
+
+  /** Once per install, not once per window: a first step, then never again. */
+  async function welcome() {
+    if (context.globalState.get<boolean>(WELCOMED)) return;
+    await context.globalState.update(WELCOMED, true);
+    const pick = await vscode.window.showInformationMessage("TypeTangle is on: hover a big type error to see every difference.", "Try an example");
+    if (pick) await tryExample();
   }
 
   context.subscriptions.push(
@@ -210,6 +248,7 @@ export function activate(context: vscode.ExtensionContext) {
       const url = `${bugs.replace(/\/$/, "")}/new?title=${encodeURIComponent("Bad explanation")}&body=${encodeURIComponent(placeholder)}`;
       await vscode.env.openExternal(vscode.Uri.parse(url));
     }),
+    vscode.commands.registerCommand("typetangle.tryExample", tryExample),
     vscode.commands.registerCommand("typetangle.showPanel", () => vscode.commands.executeCommand("typetangle.panel.focus")),
     vscode.commands.registerCommand("typetangle.refresh", () => {
       session.reset();
@@ -254,6 +293,7 @@ export function activate(context: vscode.ExtensionContext) {
   );
 
   refresh(vscode.window.activeTextEditor, 0);
+  void welcome();
 }
 
 export function deactivate() {}
@@ -266,15 +306,18 @@ class PanelProvider implements vscode.WebviewViewProvider {
 
   constructor(
     private stored: (doc: vscode.TextDocument) => Explained[] | undefined,
+    private stateOf: (doc: vscode.TextDocument) => FileState,
     private jump: (doc: vscode.TextDocument, pos: vscode.Position) => void,
     private goto: (file: string, start: number) => void,
+    private example: () => void,
   ) {}
 
   resolveWebviewView(view: vscode.WebviewView) {
     this.view = view;
     this.rendered = "";
     view.webview.options = { enableScripts: true };
-    view.webview.onDidReceiveMessage((msg: { gen?: number; line?: number; goto?: { file: string; start: number } }) => {
+    view.webview.onDidReceiveMessage((msg: { gen?: number; line?: number; goto?: { file: string; start: number }; example?: boolean }) => {
+      if (msg.example) return this.example();
       // Ignore clicks on a rendering that no longer matches the code.
       if (msg.gen !== this.generation || !this.editor || !this.stored(this.editor.document)) return;
       if (msg.goto) this.goto(msg.goto.file, msg.goto.start);
@@ -298,7 +341,7 @@ class PanelProvider implements vscode.WebviewViewProvider {
       lineAt: (loc) => doc!.positionAt(loc.start).line + 1,
     }));
     const body = found
-      ? panelHtml(items, doc ? vscode.workspace.asRelativePath(doc.uri) : "no file")
+      ? panelHtml(items, doc ? vscode.workspace.asRelativePath(doc.uri) : "a TypeScript file, or try the example", doc ? emptyNote(this.stateOf(doc)) : "Open")
       : `<p style="color:var(--vscode-descriptionForeground)">TypeTangle is re-checking…</p>`;
     const lines = JSON.stringify(list.map((e) => doc!.positionAt(e.start).line));
     // Re-rendering drops keyboard focus, so only do it when something actually changed.
@@ -310,6 +353,7 @@ class PanelProvider implements vscode.WebviewViewProvider {
 const vscode = acquireVsCodeApi(); const lines = ${lines};
 document.querySelectorAll('.goto').forEach(a => a.addEventListener('click', () => vscode.postMessage({ gen: ${gen}, goto: { file: a.dataset.file, start: +a.dataset.start } })));
 document.querySelectorAll('.jump').forEach(a => a.addEventListener('click', () => vscode.postMessage({ gen: ${gen}, line: lines[+a.dataset.index] })));
+document.querySelectorAll('.example').forEach(a => a.addEventListener('click', () => vscode.postMessage({ example: true })));
 const active = document.querySelector('.card.active'); if (active) active.scrollIntoView({ block: 'nearest' });
 </script></body></html>`;
   }

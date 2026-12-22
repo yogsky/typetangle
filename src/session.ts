@@ -45,12 +45,18 @@ export class Session {
   }
 
   explain(fileName: string): Explained[] {
+    return this.analyze(fileName).explained;
+  }
+
+  /** Explanations plus how many errors TypeScript reports in the file, so "nothing to show" can be told apart from "no errors". */
+  analyze(fileName: string): { explained: Explained[]; errors: number } {
     const file = path.resolve(fileName);
     const project = this.projectFor(file);
     const program = this.rebuild(project, file);
     const sf = program.getSourceFile(file);
-    if (!sf) return [];
-    return explainAll(program, sf);
+    if (!sf) return { explained: [], errors: 0 };
+    const errors = program.getSyntacticDiagnostics(sf).length + program.getSemanticDiagnostics(sf).length;
+    return { explained: explainAll(program, sf), errors };
   }
 
   private projectFor(file: string): Project {

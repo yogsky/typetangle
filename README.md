@@ -18,6 +18,8 @@ code --install-extension EdenViz.typetangle
 
 ## Try it in 10 seconds
 
+Run **TypeTangle: Try an example** from the Command Palette. Or do it by hand:
+
 Paste this into a `.ts` file, then hover `user` on the last line:
 
 ```ts
@@ -40,7 +42,7 @@ export const user: User = response;
 
 You should see three differences: `id`, `address.zip` and `tags[1]`.
 
-By default TypeTangle stays quiet on a simple error with a single difference, where TypeScript's own message is enough. Set `typetangle.minDifferences` to `1` to explain those too.
+By default TypeTangle stays quiet on a simple error with a single difference, where TypeScript's own message is enough. The status bar says **TS message covers it** when that happens, and **not explained** for errors that aren't a comparison of two types. Set `typetangle.minDifferences` to `1` to explain single differences too.
 
 ## The panel: actual next to expected
 

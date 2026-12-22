@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>TypeTangle playground: see every mismatch in a TypeScript error</title>
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <img src="icon.png" alt="" width="40" height="40">
+  <div><h1>TypeTangle</h1><p>Untangle your type errors.</p></div>
+  <a href="https://marketplace.visualstudio.com/items?itemName=EdenViz.typetangle" rel="noreferrer">Get the VS Code extension</a>
+</header>
+<main>
+  <section aria-labelledby="code-title">
+    <div class="bar">
+      <h2 id="code-title">React + Zod</h2>
+      <button type="button" id="fix">Fix one mismatch</button>
+      <button type="button" id="reset">Reset</button>
+    </div>
+    <textarea id="code" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="TypeScript code, editable"></textarea>
+    <p class="hint">Edit anything. Only <code>zod</code> and <code>react</code> can be imported.</p>
+  </section>
+  <p id="status" role="status"></p>
+  <div class="results" aria-live="polite">
+    <section aria-labelledby="ts-title">
+      <h2 id="ts-title">TypeScript says</h2>
+      <ul id="native"></ul>
+    </section>
+    <section aria-labelledby="tt-title">
+      <h2 id="tt-title">TypeTangle says <span id="summary"></span></h2>
+      <p id="note" hidden></p>
+      <iframe id="panel" title="TypeTangle result" sandbox="allow-same-origin" hidden></iframe>
+    </section>
+  </div>
+  <noscript><p>This demo needs JavaScript.</p></noscript>
+</main>
+<footer>Your code is analysed in this browser tab and is not sent anywhere. No sign-up, no analytics. <span id="version"></span> · <a href="https://github.com/yogsky/typetangle" rel="noreferrer">Source</a></footer>
+<script src="main.js"></script>
+</body>
+</html>

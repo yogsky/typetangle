@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.1
+
+- "Try an example" now shows a realistic API-to-form mismatch with five nested differences.
+
+## 0.2.0
+
+- New: **TypeTangle: Try an example** opens a scratch file with three differences behind one error. Offered once after install, and from the empty panel.
+- Changed: the status bar and panel now tell apart a clean file, errors TypeScript's own message already covers, and errors TypeTangle doesn't explain.
+- Fixed: overlapping text in a narrow panel.
+
 ## 0.1.2
 
 - Fixed: a JSX attribute that a later spread may override is no longer reported.
