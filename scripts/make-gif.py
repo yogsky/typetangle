@@ -2,12 +2,12 @@
 import json, os, subprocess, urllib.parse
 
 CHROME = os.environ.get("CHROME", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
-FRAMES = [
-    (dict(mode="without", hover=True, rows=0), 2.0),
-    (dict(mode="without", hover=True, rows=0, spot=True), 3.5),
-    (dict(mode="with", hover=True, rows=99), 5.0),
-    (dict(mode="without", list=True, rows=0), 4.0),
-    (dict(mode="with", list=True, rows=0), 5.5),
+FRAMES = [  # the state of the page, and how long it takes to read
+    (dict(mode="without"), 2.0),
+    (dict(mode="without", spot=True), 4.0),
+    (dict(mode="with"), 6.5),
+    (dict(mode="without", list=True), 4.5),
+    (dict(mode="with", list=True), 8.0),
 ]
 os.makedirs("out/gifframes", exist_ok=True)
 page = "file://" + urllib.parse.quote(os.path.abspath("out/gif.html"))

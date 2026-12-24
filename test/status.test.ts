@@ -61,8 +61,8 @@ describe("what says so", () => {
 });
 
 describe("demo file", () => {
-  it("examples/08-react-zod.tsx: TypeScript reports one error, TypeTangle three differences", () => {
-    const file = path.resolve(import.meta.dirname, "../examples/08-react-zod.tsx");
+  it("fixtures/08-react-zod.tsx: TypeScript reports one error, TypeTangle three differences", () => {
+    const file = path.resolve(import.meta.dirname, "fixtures/08-react-zod.tsx");
     const { explained, errors } = new Session().analyze(file);
     expect(errors).toBe(1);
     expect(explained[0]!.result.issues.map((i) => i.path).sort()).toEqual(["initial.author.id", "initial.variants[].price", "initial.variants[].stock"]);

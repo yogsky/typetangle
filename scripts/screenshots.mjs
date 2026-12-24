@@ -98,7 +98,7 @@ try {
     console.log(name);
   };
 
-  await size(860, 1000);
+  await size(860, 1160);
   await command("View: Toggle Primary Side Bar Visibility");
   await command("Notifications: Clear All Notifications");
   /** From this line of code to the bottom of the hover. */
@@ -108,25 +108,26 @@ try {
     return { x: 6, y: top - 9, width: 848, height: b.y + b.height - top + 24 };
   };
 
-  await open("01-order-api.ts", 26);
-  await hover("order: Order", 335);
-  await shot("ui-hover", await around("declare const apiResponse"));
+  await open("01-order-api.ts", 29);
+  await hover("order);", 360);
+  await shot("ui-hover", await around("interface OrderResponse"));
   await key("Escape", "Escape", 27);
 
-  await open("09-union-mismatch.ts", 21);
-  await hover("saved:", 312);
-  await shot("ui-union", await around("type Reply ="));
+  await open("09-api-errors.tsx", 23);
+  await hover("error={error}", 375);
+  await shot("ui-union", await around("type ApiError"));
   await key("Escape", "Escape", 27);
 
-  await size(860, 680);
-  await open("01-order-api.ts", 26);
+  await size(860, 585);
+  await command("View: Close All Editors");
+  await open("06-app-config.ts", 17);
   await command("TypeTangle: Open comparison");
   const panel = await box(".part.panel");
   await drag(panel.x + panel.width / 2, panel.y - 2, 0, 252 - panel.y);
   await mouse("mouseMoved", 430, 12);
   await sleep(600);
-  await open("01-order-api.ts", 26);
-  await shot("ui-panel", { x: 0, y: 30, width: 860, height: 650 });
+  await open("06-app-config.ts", 17);
+  await shot("ui-panel", { x: 0, y: 30, width: 860, height: 555 });
   ws.close();
 } finally {
   app.kill();

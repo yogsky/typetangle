@@ -5,5 +5,5 @@
     "types": ["node"], "lib": ["ES2022"]
   },
   "include": ["src/**/*.ts", "test/**/*.ts"],
-  "exclude": ["examples", "scenarios", "node_modules"]
+  "exclude": ["examples", "test/fixtures", "scenarios", "node_modules"]
 }

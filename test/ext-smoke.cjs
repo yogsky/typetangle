@@ -71,7 +71,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const visible = (s) => s.replace(/<[^>]*>/g, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\*\*/g, "").replace(/&#(\d+);/g, (_m, c) => String.fromCharCode(c));
 
 (async () => {
-  const dir = path.resolve(__dirname, "../examples");
+  const dir = path.resolve(__dirname, "fixtures");
   const doc = makeDoc(path.join(dir, "01-order-api.ts"));
   const editor = { document: doc, selection: { active: new Position(25, 14) }, setDecorations: (_t, d) => decorations.push(d) };
   fake.window.activeTextEditor = editor;

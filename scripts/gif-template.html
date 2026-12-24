@@ -30,18 +30,9 @@ body{margin:0;background:#05050f;font-family:Inter,-apple-system,system-ui,sans-
 .ln{width:54px;text-align:right;padding-right:18px;color:#4f5170;flex:none}
 .code{white-space:pre;color:#d7d7ee}
 .row.err{background:#2a0f1a}
-.row.m-wrong{background:#ff4d5e22;box-shadow:inset 3px 0 0 #ff4d5e}
-.row.m-maybe-undefined{background:#ffb45422;box-shadow:inset 3px 0 0 #ffb454}
-.row.m-missing{background:#19e3ff1f;box-shadow:inset 3px 0 0 #19e3ff}
-.row.m-wrong.fresh{background:#ff4d5e55;box-shadow:inset 3px 0 0 #ff4d5e,0 0 16px #ff4d5e66}
-.row.m-maybe-undefined.fresh{background:#ffb45455;box-shadow:inset 3px 0 0 #ffb454,0 0 16px #ffb45466}
-.row.m-missing.fresh{background:#19e3ff44;box-shadow:inset 3px 0 0 #19e3ff,0 0 16px #19e3ff66}
 .k{color:#b44cff}.s{color:#ff9ac1}.pr{color:#7fefff}.c{color:#6a6a90}
 .sq{text-decoration:underline wavy #ff4d5e;text-underline-offset:4px;text-decoration-thickness:1.5px}
 .with .sq{text-shadow:0 0 8px #ff4d5e}
-.ghost{color:#c07bff;font:italic 12px Inter,sans-serif;margin-left:18px}
-.lens{height:18px;margin-top:-1px;font:11px/18px Inter,sans-serif;color:#19e3ff;display:flex}
-.lens span{display:inline-block;width:54px;flex:none}
 .hv{position:absolute;left:84px;width:850px;z-index:5;border-radius:8px;font:12.5px/1.5 Inter,sans-serif}
 .hv.native{background:#252526;border:1.5px solid #ff4d5e99;box-shadow:0 0 24px #ff4d5e55,0 4px 14px #000a}
 .hv.native pre{margin:0;padding:12px 14px;white-space:pre-wrap;font:13.5px/1.55 "DejaVu Sans Mono",Menlo,monospace;color:#e2e2e2}
@@ -49,48 +40,15 @@ body{margin:0;background:#05050f;font-family:Inter,-apple-system,system-ui,sans-
 .hv.native .dump{background:#ff4d5e22;border-radius:7px}
 .hv.native.wall pre{font-size:11.5px;line-height:1.42;max-height:280px;overflow:hidden;-webkit-mask-image:linear-gradient(#000 72%,transparent)}
 .spot .hv.native.wall pre{font-size:11.5px}
-.hv.native .one{background:#ffb4541c;border-radius:0 0 7px 7px}
 .hv.native .tagx{position:absolute;right:12px;top:-10px;font:700 11px Inter,sans-serif;letter-spacing:.6px;text-transform:uppercase;padding:3px 10px;border-radius:999px;box-shadow:0 0 12px currentColor}
 .hv.native .dump .tagx{background:#ff4d5e;color:#1a0508}
-.hv.native .one .tagx{background:#ffb454;color:#2a1a00;top:auto;bottom:-10px}
 .spot .hide{left:40px;width:920px}
-.spot .row,.spot .lens{opacity:.2}
+.spot .row{opacity:.2}
 .spot .row.err{opacity:.55}
 .spot .hv.native{left:40px;width:920px;box-shadow:0 0 40px #ff4d5e99,0 0 90px #ff4d5e44,0 4px 14px #000a}
-.spot .hv.native:not(.wall) pre{font-size:16.5px;line-height:1.55}
 .sticker{display:none;position:absolute;left:-16px;top:-46px;font-size:56px;line-height:1;transform:rotate(-12deg);filter:drop-shadow(0 0 14px #ff4d5ecc);z-index:6}
 .spot .sticker{display:block}
 .hv.native .tagx.q{left:58px;right:auto;background:#fff;color:#2a0508}
-.hv.native .src{position:absolute;right:14px;top:8px;color:#8b8b8b;font-size:11px}
-.win.with.pulse{box-shadow:0 0 0 1px #19e3ff88,0 0 44px #19e3ffaa,0 0 120px #b44cff77}
-.win.pulse .hv.with{box-shadow:0 0 36px #19e3ffaa,0 0 90px #b44cff77,0 10px 30px #000c}
-.hv.with{background:linear-gradient(180deg,#0d0b24,#080818);border:1.5px solid #19e3ff;box-shadow:0 0 22px #19e3ff66,0 0 60px #b44cff44,0 10px 30px #000c}
-.hv .ts{padding:8px 12px;border-bottom:1px solid #2a2a44;position:relative}
-.hv .ts pre{opacity:.4}
-.hv .ts pre{margin:0;white-space:pre-wrap;font:11px/1.45 "DejaVu Sans Mono",Menlo,monospace;color:#bbb}
-.hv .tsl{margin-bottom:3px;font:600 10px Inter,sans-serif;letter-spacing:.5px;text-transform:uppercase;color:#9a9ac0;opacity:2.5}
-.hv .tt{padding:8px 14px 8px}
-.hd{display:flex;align-items:center;gap:8px;flex-wrap:nowrap;margin-bottom:4px}
-.hd svg{width:30px;height:23px;filter:drop-shadow(0 0 5px #19e3ff99)}
-.hd .t{font:700 15px "Space Grotesk",Inter,sans-serif;background:linear-gradient(90deg,#19e3ff,#b44cff);-webkit-background-clip:text;color:transparent;margin-right:4px}
-.pill{font:600 11px Inter,sans-serif;padding:3px 10px;border-radius:999px;border:1px solid;white-space:nowrap}
-.pill.all{color:#e9e9ff;border-color:#8f8fb0;background:#1a1a38}
-.pill.wrong{color:#ff8a96;border-color:#ff4d5e;background:#3a0f1a;box-shadow:0 0 10px #ff4d5e44}
-.pill.maybe-undefined{color:#ffd08a;border-color:#ffb454;background:#33240a;box-shadow:0 0 10px #ffb45444}
-.pill.missing{color:#a8f5ff;border-color:#19e3ff;background:#06242c;box-shadow:0 0 10px #19e3ff44}
-.hd .lk{margin-left:auto;color:#6f7cff;font-size:11px;white-space:nowrap}
-.pth{color:#c07bff;font-weight:700;margin:2px 0 2px 2px}
-.r{display:flex;align-items:center;gap:9px;padding:2px 10px;margin:1px 0;border-radius:6px;font-size:13.5px;opacity:0;border:1px solid transparent}
-.r.on{opacity:1}
-.r.fresh{background:#ffffff12;border-color:#ffffff30;box-shadow:0 0 18px #19e3ff33}
-.r svg{width:16px;height:16px;flex:none}
-.r b{font-weight:700;color:#7fefff;font-family:"DejaVu Sans Mono",Menlo,monospace;font-size:12.5px}
-.r code{font:12.5px "DejaVu Sans Mono",Menlo,monospace;padding:1px 6px;border-radius:4px}
-.r .a{color:#ff9aa5;background:#3a0f1a}
-.r .e{color:#8ff3ff;background:#06242c}
-.r .u{color:#ffd08a;background:#33240a}
-.r .ar{color:#b44cff;font-weight:700}
-.r .tx{color:#a9a9c8}
 /* What the hover and the panel read from the theme: the values of VS Code's default dark one. */
 :root{--vscode-panel-background:#181818;--vscode-foreground:#ccc;--vscode-editor-foreground:#ccc;--vscode-descriptionForeground:#9d9d9d;--vscode-editorError-foreground:#f14c4c;--vscode-editorInfo-foreground:#59a4f9;--vscode-editorWarning-foreground:#cca700;--vscode-debugTokenExpression-string:#ce9178;--vscode-debugTokenExpression-number:#b5cea8;--vscode-debugTokenExpression-boolean:#4e94ce;--vscode-debugTokenExpression-type:#4a90e2;--vscode-symbolIcon-interfaceForeground:#75beff;--vscode-inputValidation-errorBackground:#5a1d1d;--vscode-textLink-foreground:#4daafc}
 .hv.real{background:#202020;border:1px solid #454545;box-shadow:0 0 22px #19e3ff55,0 4px 14px #000a;color:#ccc;font-size:16px}
@@ -132,32 +90,14 @@ const ICON = {
   "maybe-undefined": '<svg viewBox="0 0 16 16" fill="none" stroke="#ffb454" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.8L14.6 13.4H1.4z"/><path d="M8 6.4v3.4M8 11.6v.4"/></svg>',
   "missing": '<svg viewBox="0 0 16 16" fill="none" stroke="#19e3ff" stroke-width="1.8" stroke-linecap="round"><path d="M8 2.6v10.8M2.6 8h10.8"/></svg>',
 };
-const css = (k) => (k === "wrong-type" ? "wrong" : k);
-const NAME = { "wrong-type": "mismatched", "maybe-undefined": "possibly undefined", missing: "missing", rename: "typo?", "unknown-prop": "unexpected" };
-function rowHtml(i) {
-  const ic = ICON[i.kind] || ICON["wrong-type"];
-  const c = (cls, t) => `<code class="${cls}">${esc(t)}</code>`;
-  let body;
-  if (i.kind === "missing") body = `<b>${esc(i.path)}</b> <span class="tx">is missing, expected</span> ${c("e", i.expected)}`;
-  else if (i.kind === "maybe-undefined") body = `<b>${esc(i.path)}</b> <span class="tx">may be</span> ${c("u", "undefined")}<span class="tx">, expected</span> ${c("e", i.expected)}`;
-  else if (i.kind === "unknown-prop") body = `<b>${esc(i.path)}</b> <span class="tx">is not expected here</span>`;
-  else if (i.kind === "rename") body = `<b>${esc(i.path)}</b> <span class="tx">possible typo, rename to</span> ${c("e", i.expected)}`;
-  else body = `<b>${esc(i.path)}</b> ${c("a", i.actual)} <span class="ar">→</span> ${c("e", i.expected)}`;
-  return `<div class="r" data-kind="${i.kind}" data-line="${i.line}">${ic}<span>${body}</span></div>`;
-}
-const counts = {};
-D.issues.forEach((i) => (counts[i.kind] = (counts[i.kind] || 0) + 1));
 document.getElementById("logo").src = DATA.icon;
 window.setState = function (s) {
   D = s.list ? DATA.list : DATA;
-  // s: { mode: "without"|"with", hover: bool, rows: n, fresh: bool, pulse: 0|1 }
+  // s: { mode: "without"|"with", spot: bool, list: bool }
   const win = document.getElementById("win");
-  win.className = "win " + s.mode + (s.pulse ? " pulse" : "");
+  win.className = "win " + s.mode;
   document.getElementById("tab").textContent = D.file;
   const withTT = s.mode === "with";
-  const shown = withTT ? (s.hover ? s.rows : 0) : 0;
-  const marked = {};
-  D.issues.slice(0, shown).forEach((i, n) => { marked[i.line] = { kind: i.kind, fresh: s.fresh && n === shown - 1 }; });
   let html = "";
   D.lines.forEach((l, idx) => {
     const isErr = idx === D.errIdx;
@@ -165,9 +105,7 @@ window.setState = function (s) {
     if (isErr) {
       body = hl(l.slice(0, D.col0)) + `<span class="sq">${hl(l.slice(D.col0, D.col1))}</span>` + hl(l.slice(D.col1));
     } else body = hl(l);
-    const m = marked[idx];
-    const mc = m ? ` m-${css(m.kind)}${m.fresh ? " fresh" : ""}` : "";
-    html += `<div class="row${isErr ? " err" : ""}${mc}"><span class="ln">${D.first + idx + 1}</span><span class="code">${body || "&nbsp;"}</span></div>`;
+    html += `<div class="row${isErr ? " err" : ""}"><span class="ln">${D.first + idx + 1}</span><span class="code">${body || "&nbsp;"}</span></div>`;
   });
   const top = 10 + (D.errIdx + 1) * 20 + 8;
   const tabs = (open, count) => `<div class="pt">${["Problems", "Output", "Terminal", "TypeTangle"].map((t) => { const n = t === "Problems" ? `<i>${count}</i>` : ""; return t === open ? `<b>${t}${n}</b>` : `<span>${t}${n}</span>`; }).join("")}</div>`;
@@ -177,29 +115,25 @@ window.setState = function (s) {
   } else if (s.list) {
     const page = `<style>:root{${[...document.styleSheets[0].cssRules].find((r) => r.selectorText === ":root").style.cssText}}body{zoom:1.22;overflow:hidden}.card{max-width:none!important}</style>${D.panel}`;
     html += `<div class="panel">${tabs("TypeTangle", D.problems.length)}<iframe srcdoc="${esc(page).replace(/"/g, "&quot;")}"></iframe></div>`;
-  } else if (s.hover) {
-    if (!withTT) {
-      const nl = D.native.split("\n");
-      const wall = nl.length > 4;
-      const tag = wall ? `${D.native.length.toLocaleString("en-US")} characters · ${nl.length} lines` : `A ${nl[0].length}-character type dump`;
-      html += `<div class="hv native${wall ? " wall" : ""}" style="top:${top}px"><div class="blk dump"><pre>${esc(D.native)}</pre><span class="tagx q">Which property is wrong?</span><span class="sticker">🤯</span><span class="tagx">${tag}</span></div></div>`;
-      html += `<div class="hide" style="top:${top + (wall ? 318 : s.spot ? 175 : 150)}px">…and ${D.issues.length - 1} more problems are hiding behind this one. TypeScript usually reports one at a time.</div>`;
-    } else {
-      html += `<div class="hv real" style="top:${top}px"><div class="diag"><pre>${esc(D.native)}</pre></div><div class="md">${D.hover}</div></div>`;
-    }
+  } else if (!withTT) {
+    const tag = `${D.native.length.toLocaleString("en-US")} characters · ${D.native.split("\n").length} lines`;
+    html += `<div class="hv native wall" style="top:${top}px"><div class="blk dump"><pre>${esc(D.native)}</pre><span class="tagx q">Which fields don't match?</span><span class="sticker">🤯</span><span class="tagx">${tag}</span></div></div>`;
+    html += `<div class="hide" style="top:${top + 318}px">At the end it names <b>${D.named}</b>. ${D.others.length > 1 ? "Two more fields don't" : "One more field doesn't"} match: <b>${D.others.join("</b> and <b>")}</b>.</div>`;
+  } else {
+    html += `<div class="hv real" style="top:${top}px"><div class="diag"><pre>${esc(D.native)}</pre></div><div class="md">${D.hover}</div></div>`;
   }
   const edEl = document.getElementById("ed"); edEl.className = "ed" + (s.spot ? " spot" : ""); edEl.innerHTML = html;
   const mode = document.getElementById("mode");
   mode.className = s.mode;
   mode.innerHTML = withTT
-    ? `<div class="lbl">AFTER</div><div class="sub">Mismatches at a glance.</div>`
-    : `<div class="lbl">BEFORE</div><div class="sub">${D.native.split("\n").length} lines. One problem revealed.</div>`;
+    ? `<div class="lbl">AFTER</div><div class="sub">Actual next to Expected.</div>`
+    : `<div class="lbl">BEFORE</div><div class="sub">${D.native.split("\n").length} lines to decode.</div>`;
   if (s.list) {
     const errors = D.problems.length;
-    mode.querySelector(".sub").textContent = withTT ? `${errors} errors. One clear comparison.` : `${errors} errors buried in text.`;
+    mode.querySelector(".sub").textContent = withTT ? `${errors} errors. One clear comparison.` : `${errors} errors to piece together.`;
   }
   document.getElementById("status").innerHTML = withTT ? `<span>🔍 TypeTangle: Open comparison</span><span>TypeScript</span>` : `<span>TypeScript</span>`;
 };
 // A frame of its own for scripts/make-gif.py: gif.html#{"mode":"with",…}
-setState(location.hash ? JSON.parse(decodeURIComponent(location.hash.slice(1))) : { mode: "without", hover: false, rows: 0 });
+setState(location.hash ? JSON.parse(decodeURIComponent(location.hash.slice(1))) : { mode: "without" });
 </script>

@@ -4,7 +4,7 @@ import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { SCENARIOS, schedule, scoreSheet, withoutComments, type Scenario } from "../scripts/usability.ts";
 
-const dir = path.resolve(import.meta.dirname, "../examples");
+const dir = path.resolve(import.meta.dirname, "fixtures");
 const source = (s: Scenario) => fs.readFileSync(path.join(dir, s.file), "utf8");
 
 /** TypeScript alone, on edited text: TypeTangle is what the test is about, so it has no say in the answers. */
@@ -65,7 +65,7 @@ describe("usability test material", () => {
   });
 
   it("is the key printed in the guide", () => {
-    const guide = fs.readFileSync(path.resolve(dir, "../docs/usability-test.md"), "utf8");
+    const guide = fs.readFileSync(path.resolve(dir, "../../docs/usability-test.md"), "utf8");
     for (const s of SCENARIOS) expect(guide).toContain(`| ${s.id} | \`${s.file}\` ${s.to ? `${s.line}-${s.to}` : s.line} | ${s.key.map((k) => k.what).join("; ")} | ${s.probe.ask} | ${s.probe.has} | ${s.probe.needs} |`);
   });
 

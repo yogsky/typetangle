@@ -1,0 +1,288 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`the fixtures > report the errors and cards in the catalogue 1`] = `
+{
+  "01-order-api.ts": {
+    "typescript": [
+      "26 TS2322",
+    ],
+    "typetangle": [
+      "26: order: Order · 8 mismatches",
+    ],
+  },
+  "02-zod-vs-api.ts": {
+    "typescript": [
+      "23 TS2322",
+    ],
+    "typetangle": [
+      "23: user: User · 6 mismatches",
+    ],
+  },
+  "03-react-props.tsx": {
+    "typescript": [
+      "8 TS2322",
+      "8 TS2322",
+      "8 TS2322",
+      "8 TS2561",
+      "8 TS2322",
+    ],
+    "typetangle": [
+      "8: <Button> · 5 mismatches",
+    ],
+  },
+  "04-action-union.ts": {
+    "typescript": [
+      "19 TS2322",
+      "19 TS2322",
+      "19 TS2322",
+      "20 TS2322",
+    ],
+    "typetangle": [
+      "19: Argument action of dispatch · 3 mismatches",
+      "20: Argument action of dispatch · 2 mismatches",
+    ],
+  },
+  "05-form-control.tsx": {
+    "typescript": [
+      "15 TS2322",
+    ],
+    "typetangle": [
+      "15: <AddressFields> · 3 mismatches",
+    ],
+  },
+  "06-big-config.ts": {
+    "typescript": [
+      "17 TS2322",
+      "17 TS2741",
+      "20 TS2322",
+      "21 TS2353",
+      "24 TS2322",
+      "25 TS2322",
+    ],
+    "typetangle": [
+      "17: settings: Settings · 6 mismatches",
+    ],
+  },
+  "07-long-text.ts": {
+    "typescript": [
+      "50 TS2322",
+    ],
+    "typetangle": [
+      "50: config: WorkspaceConfiguration · 7 mismatches",
+    ],
+  },
+  "08-react-zod.tsx": {
+    "typescript": [
+      "24 TS2322",
+    ],
+    "typetangle": [
+      "24: <ProductForm> · 3 mismatches",
+    ],
+  },
+  "09-union-mismatch.ts": {
+    "typescript": [
+      "13 TS2345",
+      "21 TS2322",
+      "25 TS2322",
+    ],
+    "typetangle": [
+      "13: Wrong argument options of getShortcut",
+      "21: saved: { status: string; id: number } · 2 mismatches",
+      "25: width has the wrong type",
+    ],
+  },
+  "10-missing-property.ts": {
+    "typescript": [
+      "14 TS2339",
+      "14 TS2339",
+      "21 TS2339",
+      "21 TS2339",
+      "23 TS2339",
+      "27 TS2339",
+    ],
+    "typetangle": [
+      "14: DragState · 2 properties don't exist",
+      "21,23: { current, previous } · 2 properties don't exist",
+      "27: value doesn't exist on Result",
+    ],
+  },
+  "11-repeats-and-returns.ts": {
+    "typescript": [
+      "7 TS2739",
+      "14 TS2345",
+      "17 TS2345",
+      "20 TS2345",
+      "25 TS2741",
+    ],
+    "typetangle": [
+      "7: sceneBounds return value · 4 mismatches",
+      "14,17,20: id has the wrong type",
+      "25: active: { custom: { name: string }; locked: boolean } · 2 mismatches",
+    ],
+  },
+  "12-function-arguments.ts": {
+    "typescript": [
+      "14 TS2345",
+      "15 TS2345",
+      "20 TS2345",
+      "21 TS2345",
+      "26 TS2345",
+    ],
+    "typetangle": [
+      "14,15: Wrong argument 1 of shortcutFor",
+      "20,21: Argument entry of save · 2 mismatches",
+      "26: Wrong argument amount of formatPrice",
+    ],
+  },
+  "13-callbacks.ts": {
+    "typescript": [
+      "10 TS2322",
+      "11 TS2322",
+      "16 TS2322",
+      "20 TS2322",
+    ],
+    "typetangle": [
+      "10: events: MemberEvents · 4 mismatches",
+      "16: listen › topic accepts the wrong type",
+      "20: schedule › run › attempt.count has the wrong type",
+    ],
+  },
+  "14-deep-and-long.ts": {
+    "typescript": [
+      "25 TS2322",
+      "39 TS2322",
+    ],
+    "typetangle": [
+      "25: settings: Settings · 9 mismatches",
+      "39: preferences: OrganizationPreferences · 4 mismatches",
+    ],
+  },
+  "15-moved-properties.ts": {
+    "typescript": [
+      "15 TS2339",
+      "15 TS2339",
+      "19 TS2353",
+      "29 TS2741",
+      "29 TS2739",
+      "33 TS2339",
+      "34 TS2339",
+      "35 TS2339",
+      "36 TS2345",
+      "37 TS2339",
+      "37 TS2339",
+      "45 TS2339",
+      "45 TS2339",
+      "46 TS2322",
+      "47 TS2739",
+    ],
+    "typetangle": [
+      "15: An object in SliderChange · 2 properties don't exist",
+      "19: Argument input of onChange · 2 mismatches",
+      "29: start return value · 3 mismatches",
+      "33,34,35: An object in PointerState · 2 properties don't exist",
+      "36: Argument from of distance · 2 mismatches",
+      "37: An object in PointerState · 2 properties don't exist",
+      "45: { size: { width: number; height: number; }; } · 2 properties don't exist",
+      "46: fitted: Fit · 2 mismatches",
+      "47: fit return value · 2 mismatches",
+    ],
+  },
+  "16-tuples-and-objects.ts": {
+    "typescript": [
+      "8 TS2739",
+      "15 TS2322",
+      "19 TS2339",
+      "19 TS2339",
+      "20 TS2353",
+      "24 TS2488",
+    ],
+    "typetangle": [
+      "8: visibleBounds return value · 4 mismatches",
+      "15: Argument 1 of zoomTo · 4 mismatches",
+      "19: [x: number, y: number] · 2 properties don't exist",
+      "20: offset has the wrong type",
+    ],
+  },
+  "17-closest-variant.ts": {
+    "typescript": [
+      "15 TS2345",
+      "16 TS2353",
+      "18 TS2339",
+      "22 TS2322",
+      "22 TS2322",
+    ],
+    "typetangle": [
+      "15: custom is missing",
+      "16: Argument data of setTool · 2 mismatches",
+      "18: customType doesn't exist on an object in ToolUpdate",
+      "22: invoice: { status: "open" | "paid"; total: number } · 2 mismatches",
+    ],
+  },
+  "18-jsx-content.tsx": {
+    "typescript": [
+      "16 TS2339",
+      "18 TS2322",
+      "18 TS2322",
+      "18 TS2322",
+      "19 TS2322",
+      "26 TS2322",
+    ],
+    "typetangle": [
+      "16: toLowerCase doesn't exist on an object in FontInfo",
+      "18: <FontRow> · 3 mismatches",
+      "26: text has the wrong type",
+    ],
+  },
+  "19-not-explained.ts": {
+    "typescript": [
+      "7 TS2345",
+      "8 TS2362",
+      "9 TS2363",
+      "10 TS2365",
+      "11 TS2367",
+      "12 TS2352",
+      "13 TS2554",
+      "19 TS2769",
+    ],
+    "typetangle": [
+      "7: Wrong argument x of vector",
+      "19: Argument options of on · 2 mismatches",
+    ],
+  },
+  "20-large-union.ts": {
+    "typescript": [
+      "20 TS2345",
+      "21 TS2345",
+      "25 TS2345",
+      "28 TS2345",
+      "29 TS2345",
+      "32 TS2554",
+    ],
+    "typetangle": [
+      "20,21: Wrong argument 1 of keysFor",
+      "25: Wrong argument 1 of keysFor",
+      "28,29: Wrong argument 1 of keysFor",
+    ],
+  },
+  "21-moved-result.ts": {
+    "typescript": [
+      "12 TS2339",
+      "13 TS2339",
+      "14 TS2339",
+      "14 TS2339",
+      "18 TS2339",
+      "20 TS2339",
+      "20 TS2339",
+      "26 TS2345",
+      "32 TS2739",
+      "34 TS2322",
+    ],
+    "typetangle": [
+      "12,13,14,18,20: { size: { width: number; height: number; }; } · 2 properties don't exist",
+      "26: Argument metrics of offsetsFor · 2 mismatches",
+      "32: fit return value · 2 mismatches",
+      "34: fitted: FontFit · 2 mismatches",
+    ],
+  },
+}
+`;

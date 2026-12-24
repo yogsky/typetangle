@@ -109,7 +109,7 @@ describe("group headings can jump to the parent property", () => {
 });
 
 describe("hover focus", () => {
-  const abs = path.resolve("examples/03-react-props.tsx");
+  const abs = path.resolve("test/fixtures/03-react-props.tsx");
   const e = new Session().explain(abs)[0]!;
   const at = (needle: string) => fs.readFileSync(abs, "utf8").indexOf(needle) + 1;
   it("speaks only for the property under the cursor when TypeScript split the error", () => {
@@ -126,7 +126,7 @@ describe("hover focus", () => {
 });
 
 describe("when TypeScript reports several separate errors", () => {
-  const abs = path.resolve("examples/06-big-config.ts");
+  const abs = path.resolve("test/fixtures/06-big-config.ts");
   const text = fs.readFileSync(abs, "utf8");
   const e = new Session().explain(abs)[0]!;
   const at = (needle: string) => text.lastIndexOf(needle) + 1;
@@ -186,7 +186,7 @@ describe("staying quiet on simple errors", () => {
 
 describe("callback parameters in the panel", () => {
   it("shows what your callback accepts as actual and what it must accept as expected", () => {
-    const abs = path.resolve("examples/03-react-props.tsx");
+    const abs = path.resolve("test/fixtures/03-react-props.tsx");
     const e = new Session().explain(abs)[0]!;
     const html = panelHtml([{ explained: e, codeLine: "", active: false, index: 0 }], "x");
     const row = html.split('class="r item').find((r) => r.includes("<b>event</b>"))!;
@@ -201,7 +201,7 @@ describe("callback parameters in the panel", () => {
 
 describe("one TypeScript error, many problems", () => {
   it("hovering the squiggle shows every problem, even ones that point back at the attribute", () => {
-    const abs = path.resolve("examples/UserCard.tsx");
+    const abs = path.resolve("test/fixtures/UserCard.tsx");
     const text = fs.readFileSync(abs, "utf8");
     const e = new Session().explain(abs)[0]!;
     expect(e.ranges.length).toBe(1);

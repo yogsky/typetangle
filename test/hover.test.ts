@@ -39,7 +39,7 @@ const only = (source: string) => {
 };
 const page = (e: Explained) => panelHtml([{ explained: e, codeLine: "", active: false, index: 0 }], "x.ts");
 
-const dir = path.resolve("examples");
+const dir = path.resolve("test/fixtures");
 const session = new Session();
 const cache = new Map<string, Explained[]>();
 const example = (file: string, line: number) => {

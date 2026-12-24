@@ -13,7 +13,7 @@ import { runCases } from "./helpers.ts";
 const session = new Session();
 const cache = new Map<string, Explained[]>();
 const file = (name: string) => {
-  if (!cache.has(name)) cache.set(name, session.explain(path.resolve("examples", name)));
+  if (!cache.has(name)) cache.set(name, session.explain(path.resolve("test/fixtures", name)));
   return cache.get(name)!;
 };
 const example = (name: string, line: number) => file(name).find((e) => (e.sites ?? [e]).some((s) => s.line === line))!;
@@ -122,7 +122,7 @@ describe("a union that fails as a whole", () => {
 
 describe("conditions", () => {
   it("have one wording everywhere", () => {
-    for (const name of ts.sys.readDirectory(path.resolve("examples"), [".ts", ".tsx"], undefined, ["*"])) {
+    for (const name of ts.sys.readDirectory(path.resolve("test/fixtures"), [".ts", ".tsx"], undefined, ["*"])) {
       for (const e of session.explain(name)) {
         const said = [text(page(e)).split("Details")[0]!, ...e.ranges.map((r) => hoverMarkdown(e, r.start) ?? "")].join("\n");
         expect(said).not.toMatch(/matching variant|when \w+(?::| is|\s+")|closest match|not verified/i);

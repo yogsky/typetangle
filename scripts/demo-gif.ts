@@ -6,28 +6,22 @@ import { displayPath, hoverMarkdown, iconSvg, panelHtml } from "../src/render.ts
 import { marked } from "marked";
 import ts from "typescript";
 
-const file = process.argv[2] ?? "ProfileForm.tsx";
+const file = process.argv[2] ?? "05-profile-form.tsx";
 const abs = path.resolve(import.meta.dirname, "../examples", file);
-const all = new Session().explain(abs);
-const e = all[0]!;
+const e = new Session().explain(abs)[0]!;
 const text = fs.readFileSync(abs, "utf8");
 const lines = text.split("\n");
 const sf = e.line - 1;
 const before = Number(process.argv[3] ?? 2);
-const markers = process.argv[4] === "markers";
 const from = Math.max(0, sf - before);
 const slice = lines.slice(from, sf + 1);
 const lineStart = lines.slice(0, sf).join("\n").length + 1;
 const col0 = e.start - lineStart;
 const col1 = Math.min(lines[sf]!.length, col0 + e.length);
-const rawRoot = e.result.issues[0]!.path.split(".")[0]!;
-const root = rawRoot.replace(/<.*>/, "");
-const issues = e.result.issues.map((i) => {
-  const shown = displayPath(i).replace(rawRoot + ".", "");
-  const seg = shown.split(/[.[]/)[0]!;
-  const line = !markers ? -1 : slice.findIndex((l) => new RegExp(`^\\s*${seg}\\s*:`).test(l));
-  return { kind: i.kind, path: shown, actual: i.actual ?? "", expected: i.expected, line };
-});
+// The page says which field the message ends at, and which others don't match. Both are read from the output, so they stay true.
+const fields = e.result.issues.map((i) => displayPath(i).split(".").at(-1)!);
+const named = [...e.native.matchAll(/Types of property '(\w+)' are incompatible/g)].at(-1)?.[1] ?? "";
+if (!fields.includes(named) || ![2, 3].includes(fields.length)) throw new Error(`${file}: the message ends at "${named}", the hover has ${fields.join(", ")}`);
 // The "after" popup and the panel are the extension's own output, so the picture cannot drift from the product.
 /** The real hover renders $(name) as a codicon; the panel's own icons are the same shapes. */
 const KIND = { error: "wrong-type", add: "missing", warning: "maybe-undefined", "arrow-swap": "rename", remove: "unknown-prop", "circle-slash": "no-property" } as const;
@@ -57,16 +51,16 @@ function listScene(file: string) {
   // The labels say "the same errors", so they have to be.
   if (mismatches !== problems.length) throw new Error(`${file}: ${problems.length} errors but ${mismatches} mismatches`);
   const col0 = text.split("\n")[e.line - 1]!.length - text.slice(e.start).split("\n")[0]!.length;
-  return { file, lines: text.split("\n").slice(e.line - 3, e.line), first: e.line - 3, errIdx: 2, col0, col1: col0 + e.length, problems, panel, issues: [], native: "" };
+  return { file, lines: text.split("\n").slice(e.line - 3, e.line), first: e.line - 3, errIdx: 2, col0, col1: col0 + e.length, problems, panel, native: "" };
 }
 const data = {
   hover, icon,
-  file, lines: slice, first: from, errIdx: sf - from, col0, col1, code: e.code, root,
+  file, lines: slice, first: from, errIdx: sf - from, col0, col1,
   native: e.native,
-  issues, nExplained: all.length,
-  list: listScene("06-big-config.ts"),
+  named, others: fields.filter((f) => f !== named),
+  list: listScene("06-app-config.ts"),
 };
 const html = fs.readFileSync(path.resolve(import.meta.dirname, "gif-template.html"), "utf8").replace("/*DATA*/null", JSON.stringify(data));
 fs.mkdirSync("out", { recursive: true });
 fs.writeFileSync("out/gif.html", html);
-console.log("ok", issues.map((i) => `${i.path}@${i.line}`).join(" "));
+console.log("ok", fields.join(" "));

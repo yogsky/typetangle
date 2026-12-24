@@ -1,4 +1,4 @@
-// Prints what the hover, the panel and the copied report say, as plain text: npm run show -- examples/09-union-mismatch.ts
+// Prints what the hover, the panel and the copied report say, as plain text: npm run show -- examples/09-api-errors.tsx
 // The quick way to review wording, order and grouping without opening VS Code.
 import fs from "node:fs";
 import path from "node:path";

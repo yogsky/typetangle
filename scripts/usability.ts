@@ -157,8 +157,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) {
   if (fs.existsSync(sheet)) throw new Error(`${sheet} exists already and may hold results: move it first`);
   fs.mkdirSync(path.join(out, "code"), { recursive: true });
   for (const file of new Set(SCENARIOS.map((s) => s.file)))
-    fs.writeFileSync(path.join(out, "code", file), withoutComments(fs.readFileSync(path.join(root, "examples", file), "utf8"), file));
-  fs.copyFileSync(path.join(root, "examples/tsconfig.json"), path.join(out, "code/tsconfig.json"));
+    fs.writeFileSync(path.join(out, "code", file), withoutComments(fs.readFileSync(path.join(root, "test/fixtures", file), "utf8"), file));
+  fs.copyFileSync(path.join(root, "test/fixtures/tsconfig.json"), path.join(out, "code/tsconfig.json"));
   fs.writeFileSync(sheet, scoreSheet(participants));
   console.log(`${path.relative(root, out)}: ${new Set(SCENARIOS.map((s) => s.file)).size} files in code/, scores.csv for ${participants} people`);
 }

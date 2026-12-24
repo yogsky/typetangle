@@ -13,7 +13,7 @@ npm run usability        # 8 people; add "-- 12" for another multiple of 4
 npm run package
 ```
 
-This writes `out/usability/code/` (scenarios from `examples/`, comments blanked because they give the answers away) and
+This writes `out/usability/code/` (scenarios from `test/fixtures/`, comments blanked because they give the answers away) and
 `out/usability/scores.csv` (every person's order, ready to fill in). It never overwrites a score sheet.
 
 Make two VS Code profiles so nobody's own extensions or settings interfere:

@@ -1,287 +1,421 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`the examples > report the errors and cards in the catalogue 1`] = `
+exports[`the examples > 01-order-api.ts 1`] = `
 {
-  "01-order-api.ts": {
-    "typescript": [
-      "26 TS2322",
-    ],
-    "typetangle": [
-      "26: order: Order · 8 mismatches",
-    ],
-  },
-  "02-zod-vs-api.ts": {
-    "typescript": [
-      "23 TS2322",
-    ],
-    "typetangle": [
-      "23: user: User · 6 mismatches",
+  "typescript": [
+    "29 TS2345",
+  ],
+  "typetangle": {
+    "29: Argument items[0] of recentOrders.unshift · 4 mismatches": [
+      "status: "pending" | "paid" | "shipped" | "refunded" -> "pending" | "paid" | "shipped"",
+      "customer.email: string | undefined -> string",
+      "items[].unitPrice: string -> number",
+      "total: string -> number",
     ],
   },
-  "03-react-props.tsx": {
-    "typescript": [
-      "8 TS2322",
-      "8 TS2322",
-      "8 TS2322",
-      "8 TS2561",
-      "8 TS2322",
-    ],
-    "typetangle": [
-      "8: <Button> · 5 mismatches",
-    ],
-  },
-  "04-action-union.ts": {
-    "typescript": [
-      "19 TS2322",
-      "19 TS2322",
-      "19 TS2322",
-      "20 TS2322",
-    ],
-    "typetangle": [
-      "19: Argument action of dispatch · 3 mismatches",
-      "20: Argument action of dispatch · 2 mismatches",
+}
+`;
+
+exports[`the examples > 02-zod-profile.ts 1`] = `
+{
+  "typescript": [
+    "24 TS2322",
+  ],
+  "typetangle": {
+    "24: fetchCurrentUser return value · 4 mismatches": [
+      "email: string | undefined -> string",
+      "avatarUrl: string | null -> string | undefined",
+      "role: "admin" | "member" | "guest" -> "admin" | "member"",
+      "createdAt: string -> Date",
     ],
   },
-  "05-form-control.tsx": {
-    "typescript": [
-      "15 TS2322",
-    ],
-    "typetangle": [
-      "15: <AddressFields> · 3 mismatches",
-    ],
-  },
-  "06-big-config.ts": {
-    "typescript": [
-      "17 TS2322",
-      "17 TS2741",
-      "20 TS2322",
-      "21 TS2353",
-      "24 TS2322",
-      "25 TS2322",
-    ],
-    "typetangle": [
-      "17: settings: Settings · 6 mismatches",
+}
+`;
+
+exports[`the examples > 03-button-props.tsx 1`] = `
+{
+  "typescript": [
+    "24 TS2322",
+    "24 TS2322",
+  ],
+  "typetangle": {
+    "24: <Button> · 3 mismatches": [
+      "variant: "danger" -> "primary" | "secondary" | "destructive"",
+      "size: "large" -> "sm" | "md" | "lg" | undefined",
+      "isLoading: supplied -> not part of ButtonProps | did you mean loading",
     ],
   },
-  "07-long-text.ts": {
-    "typescript": [
-      "50 TS2322",
+}
+`;
+
+exports[`the examples > 04-cart-actions.tsx 1`] = `
+{
+  "typescript": [
+    "42 TS2353",
+    "49 TS2322",
+  ],
+  "typetangle": {
+    "42: Argument 1 of dispatch · 2 mismatches": [
+      "coupon: missing -> Coupon | when type === "coupon/applied"",
+      "code: supplied -> not part of { type: "coupon/applied"; coupon: Coupon; } | when type === "coupon/applied"",
     ],
-    "typetangle": [
-      "50: config: WorkspaceConfiguration · 7 mismatches",
-    ],
-  },
-  "08-react-zod.tsx": {
-    "typescript": [
-      "24 TS2322",
-    ],
-    "typetangle": [
-      "24: <ProductForm> · 3 mismatches",
-    ],
-  },
-  "09-union-mismatch.ts": {
-    "typescript": [
-      "13 TS2345",
-      "21 TS2322",
-      "25 TS2322",
-    ],
-    "typetangle": [
-      "13: Wrong argument options of getShortcut",
-      "21: saved: { status: string; id: number } · 2 mismatches",
-      "25: width has the wrong type",
+    "49: quantity has the wrong type": [
+      "quantity: string -> number | when type === "quantity/changed"",
     ],
   },
-  "10-missing-property.ts": {
-    "typescript": [
-      "14 TS2339",
-      "14 TS2339",
-      "21 TS2339",
-      "21 TS2339",
-      "23 TS2339",
-      "27 TS2339",
-    ],
-    "typetangle": [
-      "14: DragState · 2 properties don't exist",
-      "21,23: { current, previous } · 2 properties don't exist",
-      "27: value doesn't exist on Result",
-    ],
-  },
-  "11-repeats-and-returns.ts": {
-    "typescript": [
-      "7 TS2739",
-      "14 TS2345",
-      "17 TS2345",
-      "20 TS2345",
-      "25 TS2741",
-    ],
-    "typetangle": [
-      "7: sceneBounds return value · 4 mismatches",
-      "14,17,20: id has the wrong type",
-      "25: active: { custom: { name: string }; locked: boolean } · 2 mismatches",
+}
+`;
+
+exports[`the examples > 05-profile-form.tsx 1`] = `
+{
+  "typescript": [
+    "34 TS2322",
+  ],
+  "typetangle": {
+    "34: <ContactFields> · 3 mismatches": [
+      "control<TFieldValues>.company: missing -> string",
+      "control<TFieldValues>.phone: string -> { countryCode: string; number: string; }",
+      "control<TFieldValues>.address: string -> { street: string; city: string; postalCode: string; }",
     ],
   },
-  "12-function-arguments.ts": {
-    "typescript": [
-      "14 TS2345",
-      "15 TS2345",
-      "20 TS2345",
-      "21 TS2345",
-      "26 TS2345",
-    ],
-    "typetangle": [
-      "14,15: Wrong argument 1 of shortcutFor",
-      "20,21: Argument entry of save · 2 mismatches",
-      "26: Wrong argument amount of formatPrice",
-    ],
-  },
-  "13-callbacks.ts": {
-    "typescript": [
-      "10 TS2322",
-      "11 TS2322",
-      "16 TS2322",
-      "20 TS2322",
-    ],
-    "typetangle": [
-      "10: events: MemberEvents · 4 mismatches",
-      "16: listen › topic accepts the wrong type",
-      "20: schedule › run › attempt.count has the wrong type",
+}
+`;
+
+exports[`the examples > 06-app-config.ts 1`] = `
+{
+  "typescript": [
+    "17 TS2322",
+    "17 TS2741",
+    "20 TS2322",
+    "23 TS2353",
+    "25 TS2322",
+    "26 TS2322",
+  ],
+  "typetangle": {
+    "17: settings: Settings · 6 mismatches": [
+      "server.port: "8080" -> number",
+      "server.tls.key: missing -> string",
+      "auth.providers[1]: "okta" -> "google" | "github" | "saml"",
+      "mail.smtp.password: unknown name -> did you mean pass?",
+      "logging.level: "verbose" -> "debug" | "info" | "warn" | "error"",
+      "telemetry.sampleRate: "0.1" -> number",
     ],
   },
-  "14-deep-and-long.ts": {
-    "typescript": [
-      "25 TS2322",
-      "39 TS2322",
-    ],
-    "typetangle": [
-      "25: settings: Settings · 9 mismatches",
-      "39: preferences: OrganizationPreferences · 4 mismatches",
-    ],
-  },
-  "15-moved-properties.ts": {
-    "typescript": [
-      "15 TS2339",
-      "15 TS2339",
-      "19 TS2353",
-      "29 TS2741",
-      "29 TS2739",
-      "33 TS2339",
-      "34 TS2339",
-      "35 TS2339",
-      "36 TS2345",
-      "37 TS2339",
-      "37 TS2339",
-      "45 TS2339",
-      "45 TS2339",
-      "46 TS2322",
-      "47 TS2739",
-    ],
-    "typetangle": [
-      "15: An object in SliderChange · 2 properties don't exist",
-      "19: Argument input of onChange · 2 mismatches",
-      "29: start return value · 3 mismatches",
-      "33,34,35: An object in PointerState · 2 properties don't exist",
-      "36: Argument from of distance · 2 mismatches",
-      "37: An object in PointerState · 2 properties don't exist",
-      "45: { size: { width: number; height: number; }; } · 2 properties don't exist",
-      "46: fitted: Fit · 2 mismatches",
-      "47: fit return value · 2 mismatches",
+}
+`;
+
+exports[`the examples > 07-google-scopes.ts 1`] = `
+{
+  "typescript": [
+    "19 TS2820",
+    "20 TS2820",
+  ],
+  "typetangle": {
+    "19: integrations: Record<"calendar" | "drive" | "signIn", Integration> · 2 mismatches": [
+      "calendar.scopes[0]: "https://www.googleapis.com/auth/calendar.events" -> ApprovedScope = "https://www.googleapis.com/auth/calendar.events.readonly" | "https://www.googleapis.com/auth/drive.file" | "https://www.googleapis.com/auth/userinfo.email"",
+      "drive.scopes[0]: "https://www.googleapis.com/auth/drive.readonly" -> ApprovedScope = "https://www.googleapis.com/auth/calendar.events.readonly" | "https://www.googleapis.com/auth/drive.file" | "https://www.googleapis.com/auth/userinfo.email"",
     ],
   },
-  "16-tuples-and-objects.ts": {
-    "typescript": [
-      "8 TS2739",
-      "15 TS2322",
-      "19 TS2339",
-      "19 TS2339",
-      "20 TS2353",
-      "24 TS2488",
-    ],
-    "typetangle": [
-      "8: visibleBounds return value · 4 mismatches",
-      "15: Argument 1 of zoomTo · 4 mismatches",
-      "19: [x: number, y: number] · 2 properties don't exist",
-      "20: offset has the wrong type",
-    ],
-  },
-  "17-closest-variant.ts": {
-    "typescript": [
-      "15 TS2345",
-      "16 TS2353",
-      "18 TS2339",
-      "22 TS2322",
-      "22 TS2322",
-    ],
-    "typetangle": [
-      "15: custom is missing",
-      "16: Argument data of setTool · 2 mismatches",
-      "18: customType doesn't exist on an object in ToolUpdate",
-      "22: invoice: { status: "open" | "paid"; total: number } · 2 mismatches",
+}
+`;
+
+exports[`the examples > 08-product-page.tsx 1`] = `
+{
+  "typescript": [
+    "30 TS2322",
+  ],
+  "typetangle": {
+    "30: <ProductCard> · 3 mismatches": [
+      "product.image: { url: string; alt: string; } -> string",
+      "product.variants[].price: string -> number",
+      "product.variants[].stock: number | null -> number",
     ],
   },
-  "18-jsx-content.tsx": {
-    "typescript": [
-      "16 TS2339",
-      "18 TS2322",
-      "18 TS2322",
-      "18 TS2322",
-      "19 TS2322",
-      "26 TS2322",
+}
+`;
+
+exports[`the examples > 09-api-errors.tsx 1`] = `
+{
+  "typescript": [
+    "23 TS2322",
+    "31 TS2345",
+  ],
+  "typetangle": {
+    "23: <ErrorBanner> · 2 mismatches": [
+      "error.message: string[] -> string | when type === "validation"",
+      "error.message: { code: string; detail: string; } -> string | when type === "server"",
     ],
-    "typetangle": [
-      "16: toLowerCase doesn't exist on an object in FontInfo",
-      "18: <FontRow> · 3 mismatches",
-      "26: text has the wrong type",
-    ],
-  },
-  "19-not-explained.ts": {
-    "typescript": [
-      "7 TS2345",
-      "8 TS2362",
-      "9 TS2363",
-      "10 TS2365",
-      "11 TS2367",
-      "12 TS2352",
-      "13 TS2554",
-      "19 TS2769",
-    ],
-    "typetangle": [
-      "7: Wrong argument x of vector",
-      "19: Argument options of on · 2 mismatches",
+    "31: Wrong argument message of announce": [
+      ": string | string[] | { code: string; detail: string; } -> string",
     ],
   },
-  "20-large-union.ts": {
-    "typescript": [
-      "20 TS2345",
-      "21 TS2345",
-      "25 TS2345",
-      "28 TS2345",
-      "29 TS2345",
-      "32 TS2554",
+}
+`;
+
+exports[`the examples > 10-session-moved.ts 1`] = `
+{
+  "typescript": [
+    "10 TS2339",
+    "12 TS2339",
+    "12 TS2339",
+    "14 TS2339",
+    "14 TS2339",
+    "20 TS2339",
+  ],
+  "typetangle": {
+    "10,12,14: Session · 4 properties don't exist": [
+      "displayName: doesn't exist | exists at user.displayName",
+      "avatarUrl: doesn't exist | exists at user.avatarUrl",
+      "accessExpires: doesn't exist | did you mean expires.access",
+      "refreshExpires: doesn't exist | did you mean expires.refresh",
     ],
-    "typetangle": [
-      "20,21: Wrong argument 1 of keysFor",
-      "25: Wrong argument 1 of keysFor",
-      "28,29: Wrong argument 1 of keysFor",
+    "20: session doesn't exist on SessionResult": [
+      "session: doesn't exist | exists when ok === true",
     ],
   },
-  "21-moved-result.ts": {
-    "typescript": [
-      "12 TS2339",
-      "13 TS2339",
-      "14 TS2339",
-      "14 TS2339",
-      "18 TS2339",
-      "20 TS2339",
-      "20 TS2339",
-      "26 TS2345",
-      "32 TS2739",
-      "34 TS2322",
+}
+`;
+
+exports[`the examples > 11-analytics-events.ts 1`] = `
+{
+  "typescript": [
+    "22 TS2345",
+    "26 TS2345",
+    "30 TS2345",
+    "42 TS2739",
+  ],
+  "typetangle": {
+    "22,26,30: Argument event of track · 2 mismatches": [
+      "userId: number -> string",
+      "source: missing -> "web" | "mobile"",
     ],
-    "typetangle": [
-      "12,13,14,18,20: { size: { width: number; height: number; }; } · 2 properties don't exist",
-      "26: Argument metrics of offsetsFor · 2 mismatches",
-      "32: fit return value · 2 mismatches",
-      "34: fitted: FontFit · 2 mismatches",
+    "42: last30Days return value · 2 mismatches": [
+      "from: missing -> Date",
+      "to: missing -> Date",
+    ],
+  },
+}
+`;
+
+exports[`the examples > 12-invoice-email.ts 1`] = `
+{
+  "typescript": [
+    "28 TS2345",
+    "33 TS2345",
+    "39 TS2345",
+    "41 TS2345",
+  ],
+  "typetangle": {
+    "28,33: Argument 1 of sendInvoice · 3 mismatches": [
+      "email: string | null -> string",
+      "locale: string -> "en" | "de" | "fr"",
+      "total: string -> number",
+    ],
+    "39: locale has the wrong type": [
+      "locale: string -> "en" | "de" | "fr"",
+    ],
+    "41: Wrong argument amount of formatPrice": [
+      ": string -> number",
+    ],
+  },
+}
+`;
+
+exports[`the examples > 13-chat-callbacks.ts 1`] = `
+{
+  "typescript": [
+    "36 TS2322",
+    "36 TS2322",
+  ],
+  "typetangle": {
+    "36: Argument handlers of connectChat · 3 mismatches": [
+      "onMessage(message).roomId: accepts number -> must accept string",
+      "onMessage(message).mentions: requires string[] -> not passed in",
+      "onLeave(userId): accepts only string -> must also accept null",
+    ],
+  },
+}
+`;
+
+exports[`the examples > 14-saved-settings.ts 1`] = `
+{
+  "typescript": [
+    "36 TS2322",
+  ],
+  "typetangle": {
+    "36: loadSettings return value · 3 mismatches": [
+      "appearance.theme: string -> { light: string; dark: string; }",
+      "workspace.editor.autoSave: boolean -> "off" | "onBlur" | "afterDelay"",
+      "workspace.search.exclude: string -> string[]",
+    ],
+  },
+}
+`;
+
+exports[`the examples > 15-invoice-table.ts 1`] = `
+{
+  "typescript": [
+    "17 TS2339",
+    "17 TS2339",
+    "17 TS2339",
+    "17 TS2339",
+    "24 TS2353",
+  ],
+  "typetangle": {
+    "17: An object in TableLoader · 4 properties don't exist": [
+      "sortKey: doesn't exist | did you mean sort.key",
+      "direction: doesn't exist | exists at sort.direction",
+      "page: doesn't exist | exists at paging.page",
+      "pageSize: doesn't exist | exists at paging.pageSize",
+    ],
+    "24: Argument request of loadInvoices · 6 mismatches": [
+      "sort: missing -> { key: keyof Invoice; direction: "asc" | "desc"; }",
+      "paging: missing -> { page: number; pageSize: number; }",
+      "sortKey: supplied -> no such property",
+      "direction: supplied -> no such property",
+      "page: supplied -> no such property",
+      "pageSize: supplied -> no such property",
+    ],
+  },
+}
+`;
+
+exports[`the examples > 16-map-coordinates.ts 1`] = `
+{
+  "typescript": [
+    "28 TS2345",
+    "32 TS2739",
+    "40 TS2551",
+    "40 TS2339",
+    "43 TS2353",
+  ],
+  "typetangle": {
+    "28: Argument bounds of fitBounds · 4 mismatches": [
+      "southWest.lat: missing -> number",
+      "southWest.lng: missing -> number",
+      "northEast.lat: missing -> number",
+      "northEast.lng: missing -> number",
+    ],
+    "32: centerOf return value · 2 mismatches": [
+      "lat: missing -> number",
+      "lng: missing -> number",
+    ],
+    "40: LngLat · 2 properties don't exist": [
+      "lat: doesn't exist | exists at [1]",
+      "lng: doesn't exist | exists at [0]",
+    ],
+    "43: position has the wrong type": [
+      "position: { lng: number; lat: number; } -> LngLat",
+    ],
+  },
+}
+`;
+
+exports[`the examples > 17-content-blocks.ts 1`] = `
+{
+  "typescript": [
+    "28 TS2345",
+    "32 TS2353",
+    "35 TS2339",
+  ],
+  "typetangle": {
+    "28: embed is missing": [
+      "embed: missing -> { url: string; provider: "youtube" | "vimeo" | "spotify"; } | when type === "embed"",
+    ],
+    "32: Argument block of insertBlock · 2 mismatches": [
+      "embed: missing -> { url: string; provider: "youtube" | "vimeo" | "spotify"; } | when type === "embed"",
+      "embedUrl: supplied -> not part of EmbedBlock | when type === "embed"",
+    ],
+    "35: embedUrl doesn't exist on EmbedBlock": [
+      "embedUrl: doesn't exist | did you mean embed.url",
+    ],
+  },
+}
+`;
+
+exports[`the examples > 18-select-options.tsx 1`] = `
+{
+  "typescript": [
+    "33 TS2339",
+    "37 TS2322",
+    "38 TS2322",
+    "41 TS2322",
+    "48 TS2322",
+  ],
+  "typetangle": {
+    "33: toLowerCase doesn't exist on an object in Option": [
+      "toLowerCase: doesn't exist | exists at text.toLowerCase | exists at lang.toLowerCase",
+    ],
+    "37: <OptionRow> · 2 mismatches": [
+      "title: { text: string; lang: string; } -> string | undefined",
+      "selected: boolean | 0 | undefined -> boolean",
+    ],
+    "48: label has the wrong type": [
+      "label: string | { text: string; lang: string; } -> { text: string; lang: string; }",
+    ],
+  },
+}
+`;
+
+exports[`the examples > 19-left-to-typescript.ts 1`] = `
+{
+  "typescript": [
+    "8 TS2367",
+    "9 TS2365",
+    "10 TS2362",
+    "11 TS2345",
+    "22 TS2769",
+  ],
+  "typetangle": {
+    "11: Wrong argument price of applyDiscount": [
+      ": string -> number",
+    ],
+  },
+}
+`;
+
+exports[`the examples > 20-icon-names.ts 1`] = `
+{
+  "typescript": [
+    "19 TS2345",
+    "20 TS2345",
+    "22 TS2345",
+    "23 TS2554",
+  ],
+  "typetangle": {
+    "19,20: Wrong argument 1 of iconUrl": [
+      ": IconName -> { name: IconName; size?: 16 | 24 | undefined; }",
+    ],
+    "22: Wrong argument 1 of iconUrl": [
+      ": "arrow-down" | "arrow-up" -> { name: IconName; size?: 16 | 24 | undefined; }",
+    ],
+  },
+}
+`;
+
+exports[`the examples > 21-measure-text.ts 1`] = `
+{
+  "typescript": [
+    "12 TS2339",
+    "12 TS2339",
+    "15 TS2339",
+    "18 TS2339",
+    "18 TS2339",
+    "25 TS2345",
+    "34 TS2739",
+  ],
+  "typetangle": {
+    "12,15,18: { size, lines } · 2 properties don't exist": [
+      "width: doesn't exist | exists at size.width",
+      "height: doesn't exist | exists at size.height",
+    ],
+    "25: Argument label of badgeOffset · 2 mismatches": [
+      "width: missing -> number | exists at size.width",
+      "height: missing -> number | exists at size.height",
+    ],
+    "34: createTextBox return value · 2 mismatches": [
+      "width: missing -> number | exists at size.width",
+      "height: missing -> number | exists at size.height",
     ],
   },
 }
