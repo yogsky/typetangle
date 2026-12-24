@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Props that arrive through a spread, as in `<ProductCard {...product} />`, are compared like the ones written out, and required props that nothing provides are listed. Before, there was no explanation for them.
 - A prop the component does not take (`isLoading` after it became `loading`) is now listed next to the element's other mismatches. TypeScript mentions it only once everything else fits.
 - Array methods are no longer suggested for a missing property, as in "Did you mean flat?" for `lat` on a `[lng, lat]` pair.
 - The line next to a missing nested property is that of the object it is missing from, not of the outermost one.

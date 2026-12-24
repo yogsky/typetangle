@@ -26,12 +26,43 @@ describe("JSX spread overrides", () => {
   });
   it.each([
     ["any", `declare const rest: any;\n`],
-    ["an optional property", `declare const rest: { name?: string };\n`],
     ["one union member", `declare const rest: { name: string } | { other: number };\n`],
     ["an index signature", `declare const rest: Record<string, any>;\n`],
   ])("stays quiet about earlier attributes when the spread is %s", (_label, decl) => {
     const got = jsx(`<Widget name={123} age={1} active={true} {...rest} />`, decl);
     expect(got.filter((g) => g.startsWith("name|"))).toEqual([]);
+  });
+});
+
+/** What arrives through `{...props}` is compared like what is written out. */
+describe("JSX spread values", () => {
+  it("lists what a spread gets wrong, and what nothing provides", () => {
+    expect(jsx(`<Widget {...rest} />`, `declare const rest: { name: number; age: string };\n`)).toEqual(["active|missing", "age|wrong-type", "name|wrong-type"]);
+  });
+  it("points at the property the spread has it from", () => {
+    const text = `${HEAD}interface Rest { name: number; age: number; active: boolean }\ndeclare const rest: Rest;\nexport const x = <Widget {...rest} />;\n`;
+    const { program, fileNames } = virtualProgram({ "jsx.tsx": text });
+    const at = explainAll(program, program.getSourceFile(fileNames[0]!)!)[0]!.result.issues[0]!.source!;
+    expect(text.slice(at.start, at.end)).toContain("name");
+    expect(at.start).toBeGreaterThan(text.indexOf("interface Rest"));
+  });
+  it("an optional property only might replace what was there, so TypeScript wants both to fit", () => {
+    expect(jsx(`<Widget name={123} age={1} active={true} {...rest} />`, `declare const rest: { name?: string };\n`)).toEqual(["name|wrong-type"]);
+    expect(jsx(`<Widget name="a" age={1} active={true} {...rest} />`, `declare const rest: { name?: number };\n`)).toEqual(["name|wrong-type"]);
+    expect(jsx(`<Widget name="a" age="1" active={true} {...rest} />`, `declare const rest: { name?: string };\n`)).toEqual(["age|wrong-type"]);
+  });
+  it("a prop that only an optional property provides may be undefined", () => {
+    expect(jsx(`<Widget age={1} active={true} {...rest} />`, `declare const rest: { name?: string };\n`)).toEqual(["name|maybe-undefined"]);
+  });
+  it("null is not undefined: it stays wrong when the property is optional", () => {
+    expect(jsx(`<Widget name="a" age={1} active={true} {...rest} />`, `declare const rest: { name?: string | null };\n`)).toEqual(["name|wrong-type"]);
+  });
+  it("children between the tags replace those of the spread", () => {
+    const before = `declare function Box(p: { size: number; children: string }): any;\ndeclare const rest: { size: string; children: number };\n`;
+    expect(jsx(`<Box {...rest}>text</Box>`, before)).toEqual(["size|wrong-type"]);
+  });
+  it("does not claim a prop is missing when a spread cannot be listed", () => {
+    expect(jsx(`<Widget name={1} {...rest} />`, `declare const rest: { age: number } | { age: number; active: boolean };\n`)).toEqual(["name|wrong-type"]);
   });
 });
 

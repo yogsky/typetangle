@@ -58,7 +58,7 @@ An error below the minimum is still explained when TypeScript's message is very 
 <summary><b>Limits</b></summary>
 
 - It explains type mismatches and missing properties. Other errors, and assignments to an existing variable (`x = value`), are left to TypeScript.
-- Attributes of a component that also gets `{...props}` are only checked in part: what comes from the spread is left to TypeScript.
+- When a component gets `{...props}` of a union, a generic type or `any`, TypeTangle can't list what that brings, so it compares only the other props.
 - It uses its own copy of TypeScript 5.9 and tells you if your project's minor version differs.
 - An overloaded call is compared against one signature, and says so.
 - "Did you mean …?" is a guess from similar names. "Exists at" has been checked.

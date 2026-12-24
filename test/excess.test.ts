@@ -201,6 +201,7 @@ declare const more: { other: 1 };
     `<Plain size={1} isLoading />`, `<Plain size={1} data-id="1" />`, `<Plain size={1} key="a" />`, `<Plain size={1} css="a" />`, `<Plain size={1} title="a" />`,
     `<Either size={1} onPress={() => {}} />`, `<Either size={1} title="a" />`, `<Open size={1} title="a" />`, `<Loose size={1} title="a" />`, `<Empty title="a" />`,
     `<Generic size={1} title="a" />`, `<div titel="a" />`, `<div title="a" />`, `<Plain size={1} loading>text</Plain>`,
+    `<Plain size={1} title="a" {...more} />`, `<Plain {...more} size={1} title="a" />`, `<Plain size={1} {...more} />`, `<Plain {...(more as any)} size={1} title="a" />`,
   ];
   const file = path.join(process.cwd(), "test/fixtures/virtual-oracle.tsx");
   const host = ts.createCompilerHost(options);
@@ -214,16 +215,17 @@ declare const more: { other: 1 };
   const rejected = new Set(program.getSemanticDiagnostics(sf).map((d) => sf.getLineAndCharacterOfPosition(d.start!).line - first));
 
   it("has both kinds of cases, by TypeScript's verdict", () => {
-    expect([...rejected].sort((a, b) => a - b)).toEqual([0, 4, 6, 9, 11]);
+    expect([...rejected].sort((a, b) => a - b)).toEqual([0, 4, 6, 9, 11, 14, 15]);
   });
   it.each(cases.map((c, k) => [c, k] as const))("%s", (jsx, k) => {
     // The same attribute next to a wrong one, where TypeScript does not mention it.
     const hidden = check(jsx.replace(/size=\{1\}/, "size={undefined}")).filter((r) => r.includes("unknown-prop"));
     expect(hidden.length > 0).toBe(rejected.has(k));
   });
-  it("suggests the new name, and stays quiet about attributes next to a spread", () => {
+  it("suggests the new name, also next to a spread, but not when a later spread brings the attribute itself", () => {
     expect(check(`<Plain size="1" isLoading />`)).toEqual(expect.arrayContaining(["size|wrong-type", "isLoading|unknown-prop|loading"]));
-    expect(check(`<Plain size="1" isLoading {...more} />`)).toEqual(["size|wrong-type"]);
+    expect(check(`<Plain size="1" isLoading {...more} />`)).toEqual(["size|wrong-type", "isLoading|unknown-prop|loading"]);
+    expect(check(`<Plain size="1" other={2} {...more} />`)).toEqual(["size|wrong-type"]);
   });
 });
 

@@ -256,6 +256,13 @@ function mayProvide(checker: ts.TypeChecker, expr: ts.Expression, name: string):
   return check(checker.getTypeAtLocation(expr));
 }
 
+/** What a spread brings, when that can be listed. Undefined for any, generics, unions and index signatures. */
+function spreadProps(checker: ts.TypeChecker, a: ts.JsxSpreadAttribute): ts.Symbol[] | undefined {
+  const type = checker.getTypeAtLocation(a.expression);
+  const plain = (t: ts.Type): boolean => (t.isIntersection() ? t.types.every(plain) : !!(t.flags & ts.TypeFlags.Object));
+  return plain(type) && !checker.getIndexInfosOfType(type).length ? checker.getPropertiesOfType(type) : undefined;
+}
+
 /** Works out which two types the error is really about. Returns undefined when the shape isn't supported. */
 function resolvePair(program: ts.Program, node: ts.Node): Pair | undefined {
   const checker = program.getTypeChecker();
@@ -267,37 +274,68 @@ function resolvePair(program: ts.Program, node: ts.Node): Pair | undefined {
     const propsType = checker.getTypeOfSymbolAtLocation(param, jsx);
     const attrs = jsx.attributes.properties;
     const seen = new Set<string>();
-    const unknown: ts.JsxAttribute[] = [];
-    const parts: { source: ts.Type; target: ts.Type; path: string; sourceSym?: ts.Symbol; targetSym?: ts.Symbol; node?: ts.Expression }[] = [];
-    for (const [index, a] of attrs.entries()) {
-      if (!ts.isJsxAttribute(a)) continue;
-      const name = ts.isIdentifier(a.name) ? a.name.text : a.name.getText();
-      seen.add(name);
-      // A later spread may replace this value, so blaming the attribute could be wrong. Stay quiet about it.
-      if (attrs.slice(index + 1).some((later) => ts.isJsxSpreadAttribute(later) && mayProvide(checker, later.expression, name))) continue;
-      const prop = checker.getPropertyOfType(propsType, name);
-      if (!prop) {
-        if (isUnknownProp(checker, jsx, propsType, name)) unknown.push(a);
+    // What each prop may end up as, from left to right. The last one wins; an optional property of a spread only might.
+    type Given = { source: ts.Type; sym: ts.Symbol; attr?: ts.JsxAttribute; node?: ts.Expression };
+    const given = new Map<string, Given[]>();
+    let listed = true;
+    for (const a of attrs) {
+      if (ts.isJsxSpreadAttribute(a)) {
+        const props = spreadProps(checker, a);
+        if (!props) {
+          // It may replace what came before, so blaming that could be wrong. Stay quiet about it.
+          listed = false;
+          for (const name of given.keys()) if (mayProvide(checker, a.expression, name)) given.set(name, []);
+          continue;
+        }
+        for (const p of props) {
+          const whole = checker.getTypeOfSymbolAtLocation(p, a);
+          const target = checker.getPropertyOfType(propsType, p.name);
+          const optional = !!(p.flags & ts.SymbolFlags.Optional);
+          const before = optional ? given.get(p.name) : undefined;
+          // Left out, it leaves what was there, or a prop that may be missing: its own undefined is no mismatch then.
+          const fine = optional && (seen.has(p.name) || !target || !!(target.flags & ts.SymbolFlags.Optional));
+          const sources = !fine || !whole.isUnion() ? [whole] : whole.types.some((t) => t.flags & ts.TypeFlags.Null) ? whole.types.filter((t) => !(t.flags & ts.TypeFlags.Undefined)) : [checker.getNonNullableType(whole)];
+          given.set(p.name, [...(before ?? []), ...sources.map((source) => ({ source, sym: p }))]);
+          if (!optional) seen.add(p.name);
+        }
         continue;
       }
+      const name = ts.isIdentifier(a.name) ? a.name.text : a.name.getText();
+      seen.add(name);
       // The checker gives string-literal and bare (`<X disabled />`) attributes no type of their own, but types the name node.
       const expr = a.initializer && ts.isJsxExpression(a.initializer) ? a.initializer.expression : undefined;
-      if (a.initializer && ts.isJsxExpression(a.initializer) && !expr) continue;
-      const source = expr ? checker.getTypeAtLocation(expr) : checker.getTypeAtLocation(a.name);
+      const empty = a.initializer && ts.isJsxExpression(a.initializer) && !expr;
       // A stand-in symbol is enough: the differ only reads the declaration to locate the attribute.
-      parts.push({ source, target: checker.getTypeOfSymbolAtLocation(prop, jsx), path: name, sourceSym: { declarations: [a] } as unknown as ts.Symbol, targetSym: prop, node: expr });
+      const sym = { declarations: [a] } as unknown as ts.Symbol;
+      given.set(name, empty ? [] : [{ source: checker.getTypeAtLocation(expr ?? a.name), sym, attr: a, node: expr }]);
     }
-    const hasSpread = attrs.some((a) => ts.isJsxSpreadAttribute(a));
     const hasChildren = ts.isJsxOpeningElement(jsx) && jsx.parent.children.some((c) => !ts.isJsxText(c) || c.getText().trim() !== "");
+    // Children written between the tags replace any that a spread brings.
+    if (hasChildren && !given.get("children")?.[0]?.attr) given.delete("children");
+    const unknown: ts.JsxAttribute[] = [];
+    const parts: { source: ts.Type; target: ts.Type; path: string; sourceSym?: ts.Symbol; targetSym?: ts.Symbol; node?: ts.Expression }[] = [];
+    for (const [name, all] of given) {
+      const prop = checker.getPropertyOfType(propsType, name);
+      if (!prop) {
+        // TypeScript accepts any name that arrives through a spread.
+        const attr = listed && all.length === 1 ? all[0]!.attr : undefined;
+        if (attr && isUnknownProp(checker, jsx, propsType, name)) unknown.push(attr);
+        continue;
+      }
+      const target = checker.getTypeOfSymbolAtLocation(prop, jsx);
+      // One row per prop: of several possible values, the last that does not fit.
+      const one = all.filter((g) => !checker.isTypeAssignableTo(g.source, target)).pop() ?? all.at(-1);
+      if (one) parts.push({ source: one.source, target, path: name, sourceSym: one.sym, targetSym: prop, node: one.node });
+    }
     const run = () =>
       TypeDiffer.runMany(program, parts, (differ) =>
-        hasSpread
+        !listed
           ? []
           : [
               ...unknown.map((a) => unknownProp(checker, propsType, a, seen, differ)),
               ...checker
                 .getPropertiesOfType(propsType)
-                .filter((p) => !(p.flags & ts.SymbolFlags.Optional) && !seen.has(p.name) && !(p.name === "children" && hasChildren))
+                .filter((p) => !(p.flags & ts.SymbolFlags.Optional) && !given.has(p.name) && !(p.name === "children" && hasChildren))
                 .map((p): Issue => {
                   const type = checker.getTypeOfSymbolAtLocation(p, jsx);
                   const target = locOf(p);

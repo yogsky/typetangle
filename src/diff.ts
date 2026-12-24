@@ -1127,7 +1127,6 @@ function finish(issues: Issue[], differ: TypeDiffer): Issue[] {
   return dropEchoedHints(mergeRenames(collapsePhantoms(issues))).map((i) => differ.named(i));
 }
 
-/** Names that are plausibly the same property typed differently: one contains the other, or a small edit distance. */
 /** The known name an unknown one was probably meant to be, if any is alike. */
 export function closestName(name: string, pool: string[]): string | undefined {
   const lower = name.toLowerCase();
@@ -1136,6 +1135,7 @@ export function closestName(name: string, pool: string[]): string | undefined {
   return contained ?? near?.k;
 }
 
+/** Names that are plausibly the same property typed differently: one contains the other, or a small edit distance. */
 export function similarNames(a: string, b: string): boolean {
   const x = a.toLowerCase(), y = b.toLowerCase();
   if (x === y) return true;
