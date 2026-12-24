@@ -31,7 +31,7 @@
   },
   "displayName": "TypeTangle - Untangle TypeScript type errors",
   "description": "Understand complex TypeScript errors without reading walls of text: what your code has, next to what is expected.",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "publisher": "EdenViz",
   "engines": {
     "vscode": "^1.90.0"

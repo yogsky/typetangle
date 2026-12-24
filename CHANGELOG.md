@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.1
 
 - Props that arrive through a spread, as in `<ProductCard {...product} />`, are compared like the ones written out, and required props that nothing provides are listed. Before, there was no explanation for them.
 - A prop the component does not take (`isLoading` after it became `loading`) is now listed next to the element's other mismatches. TypeScript mentions it only once everything else fits.
