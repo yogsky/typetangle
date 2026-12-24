@@ -4,9 +4,9 @@
 
 **Understand complex TypeScript errors without reading walls of text.**
 
-TypeScript explains the first mismatch it finds, deep inside a nested message. TypeTangle compares the two types and shows what doesn't fit, property by property: what your code has, and what is expected.
+When two large types don't match, the answer is somewhere in a long, nested message. TypeTangle compares the same two types and shows what your code has next to what is expected.
 
-![Before: a 15-line TypeScript error about a form control. After: TypeTangle lists its five mismatches. Then: six errors in the Problems list, and the same six in one TypeTangle table with Actual and Expected.](media/typetangle-demo.gif)
+![Before: a long TypeScript error about a react-hook-form control. After: TypeTangle lists the three fields that don't match. Then: six errors in the Problems list, and the same six in one TypeTangle table with Actual and Expected.](media/typetangle-demo.gif)
 
 <sub>Illustration built from real TypeScript and TypeTangle output, not a screen recording.</sub>
 
@@ -22,19 +22,19 @@ There is nothing to configure. It works in `.ts` and `.tsx` files.
 
 TypeTangle adds a short comparison below TypeScript's message. The part of a union that doesn't fit is marked in place.
 
-![VS Code hover: TypeScript's message names one property, id. Below it TypeTangle shows 8 mismatches, with "refunded" and undefined marked inside their unions.](media/ui-hover.png)
+![VS Code hover on an API response added to a list of orders. TypeScript's message explains the status. Below it TypeTangle shows 4 mismatches, with "refunded" and undefined marked inside their unions.](media/ui-hover.png)
 
-When a mismatch only affects some variants of a union, it tells you which:
+When only some variants of a union don't fit, it tells you which:
 
-![VS Code hover: id is a string when status is "ok" or "cached", and a boolean when status is "legacy"; a number is expected.](media/ui-union.png)
+![VS Code hover on an error banner: message is a list of strings when type is "validation", and an object when type is "server"; a string is expected.](media/ui-union.png)
 
 If a property is missing but exists somewhere else in the type, it says where. If TypeScript's own sentence is already clear, TypeTangle stays out of the way.
 
 ## In the panel
 
-**Open comparison** shows every mismatch, with nested properties grouped. Click a property to go to your code, or a type to go to its declaration.
+**Open comparison** shows everything TypeTangle found in the file. Click a property to go to your code, or a type to go to its declaration.
 
-![The TypeTangle panel in VS Code: eight mismatches in Property, Actual and Expected columns, with the array items grouped.](media/ui-panel.png)
+![The TypeTangle panel in VS Code under a configuration file: six mismatches in Property, Actual and Expected columns, each with its line.](media/ui-panel.png)
 
 <sub>Screenshots of VS Code with this repository's [examples](https://github.com/yogsky/typetangle/tree/main/examples). The hovers were dragged taller to fit.</sub>
 
@@ -58,9 +58,10 @@ An error below the minimum is still explained when TypeScript's message is very 
 <summary><b>Limits</b></summary>
 
 - It explains type mismatches and missing properties. Other errors, and assignments to an existing variable (`x = value`), are left to TypeScript.
+- Attributes of a component that also gets `{...props}` are only checked in part: what comes from the spread is left to TypeScript.
 - It uses its own copy of TypeScript 5.9 and tells you if your project's minor version differs.
 - An overloaded call is compared against one signature, and says so.
-- "Did you mean" is a guess from similar names. "Exists at" has been checked.
+- "Did you mean …?" is a guess from similar names. "Exists at" has been checked.
 - Extremely deep types can show "analysis incomplete". Very large projects may pause briefly while re-checking.
 
 </details>

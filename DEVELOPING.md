@@ -31,8 +31,8 @@ real checker (`isTypeAssignableTo`, property/signature/type-argument access) and
 ## Run
 
     npm install --legacy-peer-deps
-    npm test                      # known answers, every file in examples/, presentation rules, two fuzzes
-    npm run show -- examples/12-function-arguments.ts   # hover, panel and report as plain text
+    npm test                      # known answers, every file in examples/ and test/fixtures/, presentation rules, two fuzzes
+    npm run show -- examples/01-order-api.ts   # hover, panel and report as plain text
     node --experimental-transform-types --no-warnings src/real.ts   # React/CSS/useState examples
     node --experimental-transform-types --no-warnings src/libs.ts   # zod / react-hook-form / react-query / redux-toolkit / enterprise-generics scenarios (scenarios/*)
 
@@ -46,9 +46,10 @@ index signatures, recursive types (cycle guard), excess properties with "did you
 ## Changing what people see
 
 Decide against the rules below first, then change it, then read `npm run show` for a few examples. Pin the decision in a test:
-`test/direction.test.ts` for Actual and Expected, `test/ux.test.ts` for layout and wording, `test/examples.test.ts` for whole
+`test/direction.test.ts` for Actual and Expected, `test/ux.test.ts` for layout and wording, `test/fixtures.test.ts` for whole
 files. Open VS Code last, once, for what text cannot show: colour, wrapping, focus. A new edge case becomes a file or a few
-lines in `examples/`, never a dependency on another project.
+lines in `test/fixtures/`, never a dependency on another project. `examples/` is for everyday situations: a contract that changed on
+one side, in code people would write.
 
 ## The interface
 
@@ -89,7 +90,7 @@ A hover is about one diagnostic, a card can cover many. Each range knows the pat
    written out, the shapes of variants, TypeScript's message, copy, report). What a name or a condition replaces is always here.
 
 A property that does not exist has no Actual and Expected. Its column says what kind of lead it holds: "Exists at" when all are
-verified, "Did you mean" when all are guesses, "Where to look" when they differ (each row then says which). That is the only other layout.
+verified, "Did you mean?" when all are guesses, "Where to look" when they differ (each row then says which). That is the only other layout.
 
 A name leads to the code it names: a group's path, the variable, function or parameter in a heading, a named type wherever it
 stands. These are `role="link"` spans, not buttons, so long types can wrap. In a group heading the chevron folds and the path
