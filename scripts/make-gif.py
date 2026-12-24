@@ -6,7 +6,8 @@ FRAMES = [
     (dict(mode="without", hover=True, rows=0), 2.0),
     (dict(mode="without", hover=True, rows=0, spot=True), 3.5),
     (dict(mode="with", hover=True, rows=99), 5.0),
-    (dict(mode="with", panel=True, rows=0), 5.0),
+    (dict(mode="without", list=True, rows=0), 4.0),
+    (dict(mode="with", list=True, rows=0), 5.5),
 ]
 os.makedirs("out/gifframes", exist_ok=True)
 page = "file://" + urllib.parse.quote(os.path.abspath("out/gif.html"))

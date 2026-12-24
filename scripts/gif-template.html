@@ -98,6 +98,8 @@ body{margin:0;background:#05050f;font-family:Inter,-apple-system,system-ui,sans-
 .hv.real .md>p:first-child{margin-top:8px}.hv.real td code,.hv.real td a code{background:#2b2b2b;border-radius:3px;padding:1px 5px}.hv.real code strong{font-weight:700}
 .pt{display:flex;gap:26px;padding:0 18px;height:36px;align-items:center;background:#1c1c1c;border-top:1.5px solid #19e3ff66;font:13px Inter,sans-serif;color:#9d9d9d}.pt b{color:#fff;font-weight:500;box-shadow:0 9px 0 -7px #19e3ff}
 .panel{position:absolute;left:0;right:0;top:86px;bottom:0;background:#181818}.panel iframe{border:0;width:100%;height:358px}
+.without .pt{border-top-color:#ff4d5e66}.without .pt b{box-shadow:0 9px 0 -7px #ff4d5e}.pt i{font:600 11px Inter,sans-serif;background:#ff4d5e;color:#1a0508;border-radius:9px;padding:1px 7px;margin-left:6px}
+.pl{padding:7px 14px;font:13px/26px Inter,-apple-system,sans-serif;color:#ddd}.pl div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.pl .rel{padding-left:27px;color:#aaa}.pl svg{width:15px;height:15px;vertical-align:-3px;margin-right:9px}.pl span{color:#888}
 .hv.real .diag{padding:9px 14px;border-bottom:1px solid #454545}
 .hv.real pre{margin:0;white-space:pre-wrap;font:12px/1.45 "DejaVu Sans Mono",Menlo,monospace;color:#ddd}
 .hv.real .md{padding:6px 14px 10px}.hv.real p{margin:4px 0;line-height:1.75}.hv.real a{color:#4daafc;text-decoration:none}.hv.real th{text-align:left;font-weight:600}.hv.real th,.hv.real td{padding:5px 22px 5px 0;vertical-align:top}.hv.real code{font:14px "DejaVu Sans Mono",Menlo,monospace;color:#e6e6e6}
@@ -118,7 +120,8 @@ body{margin:0;background:#05050f;font-family:Inter,-apple-system,system-ui,sans-
  </div>
 </div>
 <script>
-const D = /*DATA*/null;
+const DATA = /*DATA*/null;
+let D = DATA;
 const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 function hl(line) {
   return line.replace(/(\/\/.*$)|("(?:[^"\\]|\\.)*")|\b(export|const|interface|type|function|return|import|from)\b|\b(id|name|email|role|address|settings|theme|notifications|street|city|user|onSelect)(?=\s*[:=])|([^"\/]+|.)/g,
@@ -144,8 +147,9 @@ function rowHtml(i) {
 }
 const counts = {};
 D.issues.forEach((i) => (counts[i.kind] = (counts[i.kind] || 0) + 1));
-document.getElementById("logo").src = D.icon;
+document.getElementById("logo").src = DATA.icon;
 window.setState = function (s) {
+  D = s.list ? DATA.list : DATA;
   // s: { mode: "without"|"with", hover: bool, rows: n, fresh: bool, pulse: 0|1 }
   const win = document.getElementById("win");
   win.className = "win " + s.mode + (s.pulse ? " pulse" : "");
@@ -166,9 +170,13 @@ window.setState = function (s) {
     html += `<div class="row${isErr ? " err" : ""}${mc}"><span class="ln">${D.first + idx + 1}</span><span class="code">${body || "&nbsp;"}</span></div>`;
   });
   const top = 10 + (D.errIdx + 1) * 20 + 8;
-  if (s.panel) {
+  const tabs = (open, count) => `<div class="pt">${["Problems", "Output", "Terminal", "TypeTangle"].map((t) => { const n = t === "Problems" ? `<i>${count}</i>` : ""; return t === open ? `<b>${t}${n}</b>` : `<span>${t}${n}</span>`; }).join("")}</div>`;
+  if (s.list && !withTT) {
+    const rows = D.problems.map((p) => `<div>${ICON["wrong-type"]}${esc(p.message)} <span>ts(${p.code}) ${p.at}</span></div>` + p.related.map((r) => `<div class="rel"><span>${esc(r.file)}${r.at}:</span> ${esc(r.message)}</div>`).join(""));
+    html += `<div class="panel">${tabs("Problems", D.problems.length)}<div class="pl">${rows.join("")}</div></div>`;
+  } else if (s.list) {
     const page = `<style>:root{${[...document.styleSheets[0].cssRules].find((r) => r.selectorText === ":root").style.cssText}}body{zoom:1.22;overflow:hidden}.card{max-width:none!important}</style>${D.panel}`;
-    html += `<div class="panel"><div class="pt"><span>Problems</span><span>Output</span><span>Terminal</span><b>TypeTangle</b></div><iframe srcdoc="${esc(page).replace(/"/g, "&quot;")}"></iframe></div>`;
+    html += `<div class="panel">${tabs("TypeTangle", D.problems.length)}<iframe srcdoc="${esc(page).replace(/"/g, "&quot;")}"></iframe></div>`;
   } else if (s.hover) {
     if (!withTT) {
       const nl = D.native.split("\n");
@@ -187,6 +195,10 @@ window.setState = function (s) {
   mode.innerHTML = withTT
     ? `<div class="lbl">AFTER</div><div class="sub">With TypeTangle · all ${D.issues.length} problems found</div>`
     : `<div class="lbl">BEFORE</div><div class="sub">TypeScript alone · ${s.hover ? 1 : "?"} of ${D.issues.length} problems shown</div>`;
+  if (s.list) {
+    const errors = D.problems.length, lines = errors + D.problems.reduce((n, p) => n + p.related.length, 0);
+    mode.querySelector(".sub").textContent = withTT ? `With TypeTangle · the same ${errors} errors in one table` : `VS Code's Problems list · ${errors} errors, ${lines} lines to read`;
+  }
   document.getElementById("status").innerHTML = withTT ? `<span>🔍 TypeTangle: Open comparison</span><span>TypeScript</span>` : `<span>TypeScript</span>`;
 };
 // A frame of its own for scripts/make-gif.py: gif.html#{"mode":"with",…}

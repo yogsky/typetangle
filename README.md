@@ -6,7 +6,7 @@
 
 TypeScript explains the first mismatch it finds, deep inside a nested message. TypeTangle compares the two types and shows what doesn't fit, property by property: what your code has, and what is expected.
 
-![Before: a 15-line TypeScript error about a form control. After: TypeTangle lists the five properties that do not match, with Actual and Expected.](media/typetangle-demo.gif)
+![Before: a 15-line TypeScript error about a form control. After: TypeTangle lists its five mismatches. Then: six errors in the Problems list, and the same six in one TypeTangle table with Actual and Expected.](media/typetangle-demo.gif)
 
 <sub>Illustration built from real TypeScript and TypeTangle output, not a screen recording.</sub>
 
