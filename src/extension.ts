@@ -447,7 +447,12 @@ const panelScript = (gen: number, lines: string, file: string, wanted: number | 
 const vscode = acquireVsCodeApi(); const lines = ${lines}; const file = ${file};
 const state = vscode.getState() || {}; state.open = state.open || {}; state.scroll = state.scroll || {};
 const save = () => vscode.setState(state);
-document.querySelectorAll('.goto').forEach(a => a.addEventListener('click', () => vscode.postMessage({ gen: ${gen}, goto: { file: a.dataset.file, start: +a.dataset.start } })));
+document.querySelectorAll('.goto').forEach(a => {
+  // A name in a group's heading leads to the code; only the rest of the heading folds the group.
+  const go = (event) => { event.preventDefault(); event.stopPropagation(); vscode.postMessage({ gen: ${gen}, goto: { file: a.dataset.file, start: +a.dataset.start } }); };
+  a.addEventListener('click', go);
+  a.addEventListener('keydown', (event) => { if (event.key === 'Enter') go(event); });
+});
 document.querySelectorAll('.jump').forEach(a => a.addEventListener('click', () => vscode.postMessage({ gen: ${gen}, line: lines[+a.dataset.index] })));
 document.querySelectorAll('.act').forEach(a => a.addEventListener('click', () => vscode.postMessage({ gen: ${gen}, act: a.dataset.act, file: a.dataset.file, start: +a.dataset.start })));
 document.querySelectorAll('.example').forEach(a => a.addEventListener('click', () => vscode.postMessage({ example: true })));

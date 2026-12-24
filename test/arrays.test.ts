@@ -113,17 +113,17 @@ const t: { rows: R[] } = raw;`,
     const i = of("four");
     expect(i).toHaveLength(1);
     expect(i[0]!.path).toBe("rows[].id");
-    expect(i[0]!.note).toBe("in 4 of 6 elements");
+    expect(i[0]!.elements).toEqual({ count: 4, of: 6 });
   });
   it("a list where every row is wrong stays one row, and stays fast", () => {
     const t0 = Date.now();
     const i = of("all");
     expect(i).toHaveLength(1);
-    expect(i[0]!.note).toBe("in 200 of 200 elements");
+    expect(i[0]!.elements).toEqual({ count: 200, of: 200 });
     expect(Date.now() - t0).toBeLessThan(50); // result is already computed; guards against re-running per element
   });
   it("different problems are not merged with each other", () => {
-    expect(of("mixed").map((i) => `${i.path}|${i.note ?? ""}`).sort()).toEqual(["rows[4].name|", "rows[].id|in 4 of 5 elements"]);
+    expect(of("mixed").map((i) => `${i.path}|${i.elements?.count ?? ""}`).sort()).toEqual(["rows[4].name|", "rows[].id|4"]);
   });
 });
 
@@ -160,24 +160,29 @@ describe("rendering", () => {
   const r = runCases({
     cart: `type Item = { sku: string; price: number; tags: string[] };
 const cart: { items: Item[] } = { items: [{ sku: "a", price: 1, tags: [] }, { sku: "b", price: "2", tags: [] }, { sku: "c", price: 3 }] };`,
+    cartValue: `type Item = { sku: string; price: number; tags: string[] };
+const raw = { items: [{ sku: "a", price: 1, tags: [""] }, { sku: "b", price: "2", tags: [""] }, { sku: "c", price: 3 }] };
+const cart: { items: Item[] } = raw;`,
     many: `type R = { id: number };
 const raw = { rows: [{}, {}, {}, {}, {}] };
 const t: { rows: R[] } = raw;`,
   });
   it("hover and panel show the element index in the path", async () => {
     const { hoverMarkdown, panelHtml } = await import("../src/render.ts");
-    const e = r.cart![0]!;
+    // TypeScript puts each of these two on its own element: the first is a plain sentence.
+    expect(hoverMarkdown(r.cart![0]!)).toMatch(/^1 other issue in `cart`/);
+    const e = r.cartValue![0]!;
     const text = (h: string) => h.replace(/<[^>]+>/g, "").replace(/&#(\d+);/g, (_, c) => String.fromCharCode(+c));
-    expect(text(hoverMarkdown(e))).toContain("items[1].");
-    expect(text(hoverMarkdown(e))).toContain("items[2].");
+    expect(text(hoverMarkdown(e)!)).toMatch(/^\[items\].*· 2 mismatches/);
+    for (const k of [1, 2]) expect(text(hoverMarkdown(e)!)).toContain(`| [${k}].[**`);
     expect(text(panelHtml([{ explained: e, codeLine: "", active: false, index: 0 }], "x"))).toContain("items[1].price");
   });
   it("a collapsed finding says how many elements it covers, in the hover, panel and report", async () => {
     const { hoverMarkdown, panelHtml } = await import("../src/render.ts");
     const { formatReport } = await import("../src/explain.ts");
     const e = r.many![0]!;
-    expect(hoverMarkdown(e)).toContain("in 5 of 5 elements");
-    expect(panelHtml([{ explained: e, codeLine: "", active: false, index: 0 }], "x")).toContain("in 5 of 5 elements");
-    expect(formatReport(e)).toContain("in 5 of 5 elements");
+    expect(hoverMarkdown(e)).toContain("In 5 of 5 elements");
+    expect(panelHtml([{ explained: e, codeLine: "", active: false, index: 0 }], "x")).toContain("In 5 of 5 elements");
+    expect(formatReport(e)).toContain("In 5 of 5 elements");
   });
 });

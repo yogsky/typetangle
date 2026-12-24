@@ -1,4 +1,6 @@
 import ts from "typescript";
+import { typeNames, type TypeNames } from "./names.ts";
+import { tellsApart } from "./when.ts";
 import { TypeDiffer, join, locOf, similarNames, type Alternative, type Issue, type Loc } from "./diff.ts";
 
 /** What TypeTangle knows about the value a property was asked of (TS2339 / TS2551). Everything here is read from the checker. */
@@ -6,9 +8,9 @@ export interface ObjectInfo {
   /** Short description of the type: its name, or the first few of its properties. */
   label: string;
   /** Where the type is written down, when it is in the project (not a built-in). */
-  declared?: { name?: string; inside?: boolean; loc: Loc; line: number };
+  declared?: { name?: string; inside?: boolean; /** The label is the name of the declared type itself. */ titled?: boolean; loc: Loc; line: number };
   /** The properties the type declares itself. Empty for primitives and built-ins, whose members would only be noise. */
-  props: { name: string; type: string; optional: boolean; loc?: Loc }[];
+  props: { name: string; type: string; optional: boolean; loc?: Loc; names?: TypeNames }[];
   /** How many members inherited from TypeScript's own library (DOM, ES) are left off that list. */
   builtIn?: number;
 }
@@ -101,7 +103,8 @@ export function describeObject(program: ts.Program, type: ts.Type): ObjectInfo {
     builtIn = all.length - own.length;
     props = own.map((p) => {
       const loc = locOf(p);
-      return { name: p.name, type: differ.short(checker.getTypeOfSymbol(p)), optional: !!(p.flags & ts.SymbolFlags.Optional), ...(loc ? { loc } : {}) };
+      const names = typeNames(checker, program, [checker.getTypeOfSymbol(p)]);
+      return { name: p.name, type: differ.short(checker.getTypeOfSymbol(p)), optional: !!(p.flags & ts.SymbolFlags.Optional), ...(loc ? { loc } : {}), ...(names ? { names } : {}) };
     });
   }
   const written = checker.typeToString(type, undefined, ts.TypeFormatFlags.NoTruncation);
@@ -121,7 +124,10 @@ export function describeObject(program: ts.Program, type: ts.Type): ObjectInfo {
           : differ.short(type);
   const declared = declaredAt(program, type);
   // "`Settings`, declared in `Settings`" says one thing twice.
-  if (declared?.name === label) delete declared.name;
+  if (declared?.name === label) {
+    delete declared.name;
+    declared.titled = true;
+  }
   return { label, props, ...(declared ? { declared } : {}), ...(builtIn ? { builtIn } : {}) };
 }
 
@@ -138,6 +144,8 @@ function nearSpelling(a: string, b: string): boolean {
 
 interface Nested {
   path: string;
+  /** The path as code would have to read it: `previous?.start`. */
+  access: string;
   type: ts.Type;
   segments: string[];
   sym: ts.Symbol;
@@ -147,6 +155,7 @@ interface Nested {
   unsure: boolean;
 }
 
+const PLAIN_NAME = /^[A-Za-z_$][\w$]*$/;
 const scans = new WeakMap<ts.Type, Nested[]>();
 
 /** The type's own properties and those one level further in, nearest first. */
@@ -158,7 +167,7 @@ function nestedProps(program: ts.Program, type: ts.Type): Nested[] {
   const nested: Nested[] = [];
   const own = (t: ts.Type) => visibleProps(checker, t).filter((p) => !fromLib(program, p));
   const nullable = (t: ts.Type) => t.isUnion() && t.types.some((m) => m.flags & (ts.TypeFlags.Undefined | ts.TypeFlags.Null));
-  const walk = (props: ts.Symbol[], prefix: string, segments: string[], depth: number, inUnsure: boolean) => {
+  const walk = (props: ts.Symbol[], prefix: string, segments: string[], depth: number, inUnsure: boolean, access = "") => {
     for (const p of props) {
       if (++scanned > MAX_SCANNED) return;
       const declared = checker.getTypeOfSymbol(p);
@@ -167,8 +176,9 @@ function nestedProps(program: ts.Program, type: ts.Type): Nested[] {
       const path = [...segments, p.name];
       const optional = nullable(declared);
       const unsure = inUnsure || optional || !!(p.flags & ts.SymbolFlags.Optional);
-      nested.push({ path: here, type: inner, segments: path, sym: p, optional, unsure });
-      if (depth < 2 && !(inner.flags & PRIMITIVE) && !isBuiltIn(program, inner) && !inner.getCallSignatures().length && !inner.isUnion()) walk(own(inner), here, path, depth + 1, unsure);
+      const read = access && !PLAIN_NAME.test(p.name) && access.endsWith("?") ? `${access}.[${JSON.stringify(p.name)}]` : join(access, p.name);
+      nested.push({ path: here, access: read, type: inner, segments: path, sym: p, optional, unsure });
+      if (depth < 2 && !(inner.flags & PRIMITIVE) && !isBuiltIn(program, inner) && !inner.getCallSignatures().length && !inner.isUnion()) walk(own(inner), here, path, depth + 1, unsure, optional ? `${read}?` : read);
     }
   };
   walk(own(type), "", [], 1, false);
@@ -244,45 +254,16 @@ function alternativesFor(program: ts.Program, type: ts.Type, name: string, nativ
   const nested = nestedProps(program, type);
 
   // 1. A property of exactly this name, one or two levels down.
-  for (const { holder: n, sym } of sameNamePlaces(checker, nested, name)) add(`${n.path}${n.optional ? "?" : ""}.${name}`, checker.getTypeOfSymbol(sym), "same-name", sym);
+  for (const { holder: n, sym } of sameNamePlaces(checker, nested, name)) add(`${n.access}${n.optional ? "?" : ""}.${name}`, checker.getTypeOfSymbol(sym), "same-name", sym);
   // 2. The same words in another arrangement (`accumulatedChange` / `change.accumulated`), or a near spelling.
   const reworded = compound ? nested.filter((n) => wordKey(n.segments.flatMap(words)) === wanted) : [];
-  for (const n of reworded) add(n.path, n.type, "similar-name", n.sym);
+  for (const n of reworded) add(n.access, n.type, "similar-name", n.sym);
   for (const n of nested) {
     // `change` adds nothing next to `change.accumulated`, which matches more of the name.
     const other = n.segments[0]!;
     if (n.segments.length === 1 && nearSpelling(name, other) && !reworded.some((r) => r.segments[0] === other)) add(n.path, n.type, "similar-name", n.sym);
   }
   return out;
-}
-
-/**
- * `ok === true`: a test that holds for every member in `has` and for none in `lacks`. It needs a property that all of them
- * always carry with literal values, and the values must not overlap; otherwise the statement would be false for some value.
- */
-function tellsApart(checker: ts.TypeChecker, has: ts.Type[], lacks: ts.Type[]): string | undefined {
-  const literal = ts.TypeFlags.StringLiteral | ts.TypeFlags.NumberLiteral | ts.TypeFlags.BooleanLiteral;
-  /** By value at run time, so an enum member and the number it stands for count as the same. */
-  const values = (t: ts.Type, name: string): Map<string, string> | undefined => {
-    const sym = checker.getPropertyOfType(t, name);
-    if (!sym || sym.flags & ts.SymbolFlags.Optional) return undefined;
-    const type = checker.getTypeOfSymbol(sym);
-    const each = type.isUnion() ? type.types : [type];
-    if (!each.every((m) => m.flags & literal)) return undefined;
-    return new Map(each.map((m) => [m.isStringLiteral() || m.isNumberLiteral() ? JSON.stringify(m.value) : checker.typeToString(m), checker.typeToString(m)]));
-  };
-  if (!has.length || !lacks.length) return undefined;
-  for (const { name } of checker.getPropertiesOfType(has[0]!)) {
-    const [mine, theirs] = [has, lacks].map((list) => {
-      const all = list.map((t) => values(t, name));
-      return all.every((v) => v !== undefined) ? new Map(all.flatMap((v) => [...v!])) : undefined;
-    });
-    if (!mine || !theirs || [...mine.keys()].some((k) => theirs.has(k))) continue;
-    const label = join("", name);
-    if (mine.size <= 2) return `${label} === ${[...mine.values()].join(" or ")}`;
-    if (theirs.size === 1) return `${label} !== ${[...theirs.values()][0]}`;
-  }
-  return undefined;
 }
 
 /** One missing property. Returns undefined when TypeTangle would have nothing beyond TypeScript's own sentence. */

@@ -9,6 +9,8 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "package": "npm run build && vsce package --no-dependencies -o typetangle.vsix",
     "smoke": "node test/ext-smoke.cjs",
+    "show": "node --experimental-transform-types --no-warnings scripts/show.ts",
+    "usability": "node --experimental-transform-types --no-warnings scripts/usability.ts",
     "stress": "node --experimental-transform-types --no-warnings test/stress.ts"
   },
   "devDependencies": {
@@ -63,7 +65,7 @@
         {
           "type": "webview",
           "id": "typetangle.panel",
-          "name": "Differences"
+          "name": "Comparison"
         }
       ]
     },
@@ -74,7 +76,7 @@
       },
       {
         "command": "typetangle.showPanel",
-        "title": "TypeTangle: Show differences"
+        "title": "TypeTangle: Open comparison"
       },
       {
         "command": "typetangle.copyReport",
@@ -96,7 +98,7 @@
           "type": "number",
           "default": 2,
           "minimum": 1,
-          "description": "Only explain an error when it has at least this many differences (or TypeScript itself cut its message short). 1 explains every error, even simple ones."
+          "description": "Only explain an error when it has at least this many mismatches. An error is also explained when TypeScript's message is very long or cut short, or when TypeTangle can add something, such as where a missing property is. 1 lists every supported error. Where TypeScript's message is a plain sentence, the hover only counts other issues, if there are any."
         },
         "typetangle.inline": {
           "type": "boolean",

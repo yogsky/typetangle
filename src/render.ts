@@ -1,6 +1,8 @@
 import type { DiagnosticRange, Explained } from "./explain.ts";
 import { functionOf, readable, splitLabel, steps } from "./path.ts";
-import { join, type Alternative, type Issue, type Loc, type UnionGroup } from "./diff.ts";
+import { contextKey, join, type Alternative, type Issue, type Loc, type TypeMember, type UnionGroup } from "./diff.ts";
+import type { TypeNames } from "./names.ts";
+import { whenText } from "./when.ts";
 
 /** Codicon path data (16x16), inlined so the panel needs no font file. */
 const ICON_PATH = {
@@ -78,15 +80,13 @@ export function worthShowing(e: Explained, minDifferences = 2): boolean {
   return issues.reduce((n, i) => n + (i.union?.members.length ?? i.within?.members.length ?? 1), 0) >= minDifferences || !!truncated || cut;
 }
 
-/** "all 27", "both", "2 of 5": how much of a union a grouped row stands for. */
-const unionCount = (u: UnionGroup) => (u.members.length !== u.size ? `${u.members.length} of ${u.size}` : u.size === 2 ? "both" : `all ${u.size}`);
 const capital = (s: string) => s[0]!.toUpperCase() + s.slice(1);
 
 /** Where a missing property is instead: a place the checker confirmed, never a guess. */
 export const locationOf = (i: Issue): Alternative | undefined => (i.kind === "missing" ? i.alternatives?.[0] : undefined);
 
-/** A row, which may carry a second finding about the same property. */
-export type Row = Issue & { also?: string };
+/** A row, which may carry a second finding about the same property: `also` says it where the type itself cannot. */
+export type Row = Issue & { also?: string; /** The value's whole type, when `union` is only the part of it that is not null or undefined. */ whole?: string };
 
 /**
  * A value of the wrong type that may also be undefined is one row with both, not two rows that look alike.
@@ -96,65 +96,68 @@ export function combined(issues: Issue[]): Row[] {
   const absorbed = new Set<Issue>();
   const merged = new Map<Issue, Row>();
   for (const w of issues) {
-    if (w.kind !== "wrong-type" || w.input || w.within || /\belements\b/.test(w.note ?? "")) continue;
+    if (w.kind !== "wrong-type" || w.input || w.within || w.elements) continue;
     const m = issues.find(
       (m) =>
         m.kind === "maybe-undefined" && !m.input && !absorbed.has(m) && m.path === w.path && m.expected === w.expected && !m.union && !m.within &&
-        (sameLoc(m.target, w.target) || (!m.target && !w.target)) && !/\belements\b/.test(m.note ?? "") &&
+        (sameLoc(m.target, w.target) || (!m.target && !w.target)) && !m.elements &&
         (!!w.union || (!!w.actual && !!m.actual?.includes(w.actual))),
     );
     if (!m) continue;
     absorbed.add(m);
-    // Without a union the full type already shows the undefined; a union row lists members and has to be told.
-    merged.set(w, w.union ? { ...w, also: `may also be ${nullishWord(m)}` } : { ...w, actual: m.actual! });
+    // The undefined is one more member that does not fit. Without a union the full type already shows it.
+    const same = (text: string) => w.members?.find((x) => x.text === text);
+    const members = m.members?.map(({ text, fails, wrong }) => ({ text, fails: fails || (same(text)?.fails ?? !!wrong) }));
+    const names = m.names?.actual ? { names: { ...w.names, actual: m.names.actual } } : {};
+    merged.set(w, w.union ? { ...w, ...names, also: `may also be ${nullishWord(m)}`, ...(members ? { members, whole: members.map((x) => x.text).join(" | ") } : {}) } : { ...w, ...names, actual: m.actual!, ...(members ? { members } : {}) });
   }
   return issues.filter((i) => !absorbed.has(i)).map((i) => merged.get(i) ?? i);
 }
 
 /** One side of a row: plain words, or a type set as code, which may lead to where it is declared. */
-export type Part = string | { code: string; at?: Loc };
+export type Part = string | { code: string; at?: Loc; names?: TypeNames; members?: TypeMember[]; /** The value's own type, which `union` and `members` describe. */ own?: true };
 
 /**
  * What the reader's code has and what is required of it, for every surface (hover, panel, report).
  * For a value handed to their code the engine's pair is the other way round, and "has" is what the code accepts.
  */
-export function sides(i: Issue): { actual: Part[]; expected: Part[] } {
+export function sides(i: Row): { actual: Part[]; expected: Part[] } {
   // The required type links to its declaration when that is somewhere other than the reader's own.
   const at = sameLoc(i.source, i.target) ? undefined : i.input ? i.source : i.target;
-  const want = (code: string): Part => ({ code, ...(at ? { at } : {}) });
-  const has = (code: string): Part => ({ code });
-  const union = i.union ? (i.union.name ?? i.union.type ?? i.union.members.map((m) => m.label).join(" | ")) : undefined;
+  const { actual, expected } = i.names ?? {};
+  const required = (code: string): Part => ({ code, ...(at ? { at } : {}), ...(expected ? { names: expected } : {}) });
+  const accepted = (code: string): Part => ({ code, ...(expected ? { names: expected } : {}) });
+  const value = (code: string): Part => ({ code, own: true, ...(i.input && at ? { at } : {}), ...(actual ? { names: actual } : {}), ...(i.members ? { members: i.members } : {}) });
+  const union = i.whole ?? (i.union ? (i.union.name ?? i.union.type ?? i.union.members.map((m) => m.label).join(" | ")) : undefined);
   if (i.input) {
-    if (i.kind === "missing") return { actual: ["requires ", has(i.expected)], expected: ["not passed in"] };
-    if (i.kind === "maybe-undefined") return { actual: ["accepts only ", has(i.expected)], expected: ["must also accept ", want(nullishWord(i).replace(" or ", " | "))] };
-    if (i.kind === "rename") return { actual: ["reads ", has(i.expected)], expected: ["is passed ", want(i.path.slice(parentPath(i.path).length).replace(/^\./, ""))] };
-    if (i.kind === "wrong-type") return { actual: ["accepts ", has(i.expected)], expected: ["must accept ", want(union ?? i.actual ?? "?")] };
+    const nullish = (i.members ?? []).filter((m) => m.fails).map((m) => m.text).join(" | ") || nullishWord(i).replace(" or ", " | ");
+    if (i.kind === "missing") return { actual: ["requires ", accepted(i.expected)], expected: ["not passed in"] };
+    if (i.kind === "maybe-undefined") return { actual: ["accepts only ", accepted(i.expected)], expected: ["must also accept ", { code: nullish, ...(at ? { at } : {}) }] };
+    if (i.kind === "rename") return { actual: ["reads ", { code: i.expected }], expected: ["is passed ", { code: i.path.slice(parentPath(i.path).length).replace(/^\./, ""), ...(at ? { at } : {}) }] };
+    if (i.kind === "wrong-type") return { actual: ["accepts ", accepted(i.expected)], expected: ["must accept ", value(union ?? i.actual ?? "?")] };
   }
   switch (i.kind) {
     case "missing":
-      return { actual: ["missing"], expected: [want(i.expected)] };
+      return { actual: ["missing"], expected: [required(i.expected)] };
     case "rename":
-      return { actual: ["unknown name"], expected: ["did you mean ", want(i.expected)] };
+      return { actual: ["unknown name"], expected: ["did you mean ", { code: i.expected, ...(at ? { at } : {}) }] };
     case "unknown-prop":
-      return { actual: i.actual ? [has(i.actual)] : ["supplied"], expected: i.expected === "{…}" ? ["no such property"] : ["not part of ", has(i.expected)] };
+      return { actual: i.actual ? [value(i.actual)] : ["supplied"], expected: i.expected === "{…}" ? ["no such property"] : ["not part of ", accepted(i.expected)] };
     default:
-      return { actual: [has(union ?? i.actual ?? "?")], expected: [want(i.expected)] };
+      return { actual: [value(union ?? i.actual ?? "?")], expected: [required(i.expected)] };
   }
 }
 
 export const plainParts = (parts: Part[]) => parts.map((x) => (typeof x === "string" ? x : x.code)).join("");
 
-/** How much of a union fails, or nothing when the type written out already says it. */
+/** How much of a union fails, in words, for where the type itself cannot show it. Nothing when all of it does: then the type is what is wrong. */
 export function unionNote(i: Issue): string {
   const u = i.union;
-  if (!u) return "";
+  if (!u || u.members.length === u.size) return "";
   const n = u.members.length;
-  if (n === 1 && u.size > 1) return `${clip(u.members[0]!.label, 48)} ${loneNote(i)}`;
-  if (n !== u.size) return i.input ? `${n} of ${u.size} members not accepted` : `${n} of ${u.size} members incompatible`;
-  if (!u.name && n <= OPEN_MEMBERS) return "";
-  return i.input ? `none of its ${n} members accepted` : `${unionCount(u)} members incompatible`;
+  if (n === 1) return `${clip(u.members[0]!.label, 48)} ${i.input ? "is not accepted" : "is incompatible"}`;
+  return `${n} of ${u.size} members ${i.input ? "not accepted" : "incompatible"}`;
 }
-const loneNote = (i: Issue) => (i.input ? "is not accepted" : "is incompatible");
 
 export function headline(e: Explained) {
   const { truncated } = e.result;
@@ -162,7 +165,7 @@ export function headline(e: Explained) {
   if (e.object) return issues.length === 1 ? "1 property doesn't exist" : `${issues.length} properties don't exist`;
   // One row that is a whole group of union members: the members are the news, not the count of rows.
   const only = issues.length === 1 && !truncated ? issues[0]! : undefined;
-  if (only?.union) return capital(unionNote(only) || `${unionCount(only.union)} members incompatible`);
+  if (only?.union && unionNote(only)) return capital(unionNote(only));
   return `${issues.length}${truncated ? "+" : ""} mismatch${issues.length === 1 && !truncated ? "" : "es"}`;
 }
 
@@ -213,9 +216,9 @@ export function unionPhrase(u: UnionGroup, name: (n: string) => string = (n) => 
 }
 
 const ALTERNATIVE_LEAD: Record<Alternative["basis"], string> = {
-  "same-name": "exists at",
-  "similar-name": "possible match, not verified:",
-  typescript: "TypeScript suggests",
+  "same-name": "Exists at",
+  "similar-name": "Did you mean",
+  typescript: "Did you mean",
 };
 
 const lineList = (lines: number[]) => `${lines.length === 1 ? "line" : "lines"} ${[...new Set(lines)].join(", ")}`;
@@ -238,11 +241,13 @@ export function wrapList(items: string[], width = 96): string[] {
 export function reportExtras(i: Issue): string[] {
   const out: string[] = [];
   if (i.union) out.push(...wrapList(i.union.members.map((m) => m.label)));
-  if (i.within) out.push(`in ${unionPhrase(i.within)}:`, ...wrapList(i.within.members.map((m) => m.label)));
+  // Every variant, or the ones a condition already names: nothing left to list.
+  if (i.within && !i.when && i.within.members.length < i.within.size) out.push(`in ${unionPhrase(i.within)}:`, ...wrapList(i.within.members.map((m) => m.label)));
   const place = locationOf(i);
-  if (place) out.push(`exists at ${place.path}: ${place.type}`);
+  if (place) out.push(`Exists at ${place.path}: ${place.type}`);
   if (i.kind === "no-property") {
-    for (const a of i.alternatives ?? []) out.push(`${ALTERNATIVE_LEAD[a.basis]} ${a.path}: ${a.type}`);
+    for (const a of i.alternatives ?? []) out.push(`${ALTERNATIVE_LEAD[a.basis]} ${a.path}${a.basis === "same-name" ? "" : "?"} (${a.type})`);
+    if (i.onMembers?.when) out.push(`Exists when ${whenText(i.onMembers.when)}`);
     if (i.onMembers) out.push(`exists on: ${i.onMembers.has.join(", ")}`, `not on: ${i.onMembers.lacks.join(", ")}`);
     if (i.uses) out.push(`used on ${lineList(i.uses.map((u) => u.line))}`);
   }
@@ -353,25 +358,119 @@ export function clipPath(p: string, max = 56): string {
   return out.length > max ? `…${out.slice(-(max - 1))}` : out;
 }
 
-/** The note, unless it only repeats what the row already says (`when "x"` next to a value that is "x"). */
-export function noteOf(i: Issue): string | undefined {
-  if (!i.note || i.note === `when ${i.actual}`) return undefined;
-  return i.note
-    .replace(/closest match \(1 of (\d+)\): ([^·]+?)(?= · |$)/, "closest of $1 variants: $2")
-    .replace(/extra element, expected (\d+)/, "extra item: the tuple takes $1");
+/** What has to be known about a row besides its two types. Conditions are code; everything else is words, which may contain some. */
+export type Context = (string | { code: string; at?: Loc })[];
+
+/** The condition or the guess a row depends on. Said once when all rows share it. */
+export function conditionOf(i: Issue): Context | undefined {
+  if (i.when) return ["When ", { code: whenText(i.when, i.path) }];
+  return i.closest ? ["Closest variant: ", { code: i.closest }] : undefined;
 }
 
-/** Said beside the note, never instead of it. */
-export function lookalikeText(i: Issue): string | undefined {
-  return i.lookalikes ? `you have ${i.lookalikes.map((n) => `"${n}"`).join(", ")} (similar name, different type)` : undefined;
+const MAX_VARIANT_NAME = 48;
+/** Few enough variants to name them instead of counting them. */
+const variantNames = (u: UnionGroup) => (u.members.length <= 3 && u.members.every((m) => m.label.length <= MAX_VARIANT_NAME) ? u.members : undefined);
+
+export function contextOf(i: Row, shared?: string): Context[] {
+  const out: Context[] = [];
+  const condition = conditionOf(i);
+  if (condition && plainContext(condition) !== shared) out.push(condition);
+  if (i.within && !i.when && i.within.members.length < i.within.size) {
+    const named = variantNames(i.within);
+    // One variant without a name of its own: its shape would say more than the row it qualifies.
+    if (named || i.within.members.length > 1) out.push(named ? ["Only for ", ...named.flatMap((m, k) => [...(k ? [", "] : []), { code: m.label, ...(m.loc ? { at: m.loc } : {}) }])] : [`In ${unionPhrase(i.within)}`]);
+  }
+  if (i.hint) out.push(i.hint.fits ? ["Did you mean ", { code: i.hint.name }, "?"] : ["Similar property: ", { code: i.hint.name }, " · incompatible type"]);
+  if (i.lookalikes) out.push([i.lookalikes.length === 1 ? "Similar property: " : "Similar properties: ", ...i.lookalikes.flatMap((x, k) => [...(k ? [", "] : []), { code: x.name, ...(x.loc ? { at: x.loc } : {}) }]), i.lookalikes.length === 1 ? " · incompatible type" : " · incompatible types"]);
+  if (i.lacking) out.push([`${i.lacking.length} properties missing: ${i.lacking.slice(0, 4).join(", ")}, …`]);
+  if (i.elements) out.push([`In ${i.elements.count} of ${i.elements.of} elements`]);
+  if (i.note) out.push([capital(i.note)]);
+  return out;
+}
+export const plainContext = (c: Context) => c.map((x) => (typeof x === "string" ? x : x.code)).join("");
+/** The same in plain text, for the copied report. */
+export const contextText = (i: Row) => [...contextOf(i).map(plainContext), ...(i.also && !i.whole ? [i.also] : [])];
+
+// ---------------------------------------------------------------- types
+
+const PRIMITIVES = new Set(["string", "number", "boolean", "bigint", "symbol", "object", "any", "unknown", "never", "void"]);
+type Tone = "str" | "num" | "bool" | "nil" | "kw" | "type";
+interface Token {
+  text: string;
+  tone?: Tone;
+  at?: Loc;
+}
+const TYPE_TOKEN = /"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`|[A-Za-z_$][\w$]*|-?\d+(?:\.\d+)?\b/g;
+
+/** A printed type in pieces. A name is a type only when the checker said so (`names`), never by how it is spelled. */
+function tokens(text: string, names?: TypeNames): Token[] {
+  const out: Token[] = [];
+  let last = 0;
+  for (const m of text.matchAll(TYPE_TOKEN)) {
+    const word = m[0];
+    const key = /^\s*\??\s*[:(]/.test(text.slice(m.index + word.length)); // a property, parameter or method
+    const known = !key && names && Object.hasOwn(names, word);
+    const tone: Tone | undefined = /^["'`]/.test(word) ? "str" : /^-?\d/.test(word) ? "num" : key ? undefined : word === "undefined" || word === "null" ? "nil" : word === "true" || word === "false" ? "bool" : PRIMITIVES.has(word) ? "kw" : known ? "type" : undefined;
+    if (!tone) continue;
+    if (m.index > last) out.push({ text: text.slice(last, m.index) });
+    const at = known ? names[word] : undefined;
+    out.push({ text: word, tone, ...(at ? { at } : {}) });
+    last = m.index + word.length;
+  }
+  if (last < text.length) out.push({ text: text.slice(last) });
+  return out;
+}
+
+/** The members that fit in `max` characters, in their own order. The ones that do not fit the target come first: they are the point. */
+function clipMembers(members: TypeMember[], max: number): { shown: TypeMember[]; hidden: number; told: boolean } {
+  const keep = new Set<TypeMember>();
+  let left = max;
+  for (const m of [...members.filter((x) => x.fails), ...members.filter((x) => !x.fails)]) {
+    if (keep.size && m.text.length + 3 > left) continue;
+    keep.add(m);
+    left -= m.text.length + 3;
+  }
+  return { shown: members.filter((m) => keep.has(m)), hidden: members.length - keep.size, told: members.every((m) => !m.fails || (keep.has(m) && m.text.length <= max)) };
+}
+
+interface Written {
+  /** The name of the union, when it has one. */
+  name?: { text: string; at?: Loc };
+  /** Its members, marked. Without them the type is `code`. */
+  members?: TypeMember[];
+  hidden: number;
+  code: string;
+  /** Nothing about which members fail is left to be said in words. */
+  told: boolean;
+}
+
+/** How a value's type is written: with the members that do not fit marked in place, when only some do not. */
+function written(i: Row, x: Exclude<Part, string>, max: number): Written {
+  const u = x.own ? i.union : undefined;
+  const plain = { hidden: 0, code: clipType(x.code, max) };
+  // `Status | undefined` has the name among its members, where it cannot show which of its own are wrong.
+  const inside = !!u?.name && !!x.members?.some((m) => m.text === u.name);
+  const name = u?.name && !inside ? { text: u.name, ...(u.decl ? { at: u.decl } : {}) } : undefined;
+  const marked = !!x.members?.some((m) => m.fails) && x.members.some((m) => !m.fails);
+  // All of it fails: the type as such is what is wrong, and its name says more than its members.
+  if (!x.members || !marked) return { ...plain, ...(name ? { name } : {}), told: !(u && partly(i)) };
+  const { shown, hidden, told } = clipMembers(x.members, max);
+  // A name can carry no marks. Its members are written out beside it only when all of them fit there.
+  if (name && hidden) return { ...plain, name, told: false };
+  return { ...plain, ...(name ? { name } : {}), members: shown, hidden, told: told && !(inside && partly(i)) };
 }
 
 /** Keeps both ends of a long name: `organizationDisplayName…LegalDocuments`. */
 export function midClip(s: string, max: number): string {
   if (s.length <= max) return s;
   const keep = max - 1;
-  const head = Math.ceil(keep * 0.55);
-  return `${s.slice(0, head)}…${s.slice(s.length - (keep - head))}`;
+  let head = Math.ceil(keep * 0.55);
+  let tail = s.length - (keep - head);
+  // Between two words of the name when one ends nearby, rather than inside one.
+  const starts = (k: number) => /[a-z0-9][A-Z]|[^A-Za-z0-9]./.test(s.slice(k - 1, k + 1));
+  for (let k = head; k > head - 9 && k > 1; k--) if (starts(k)) { head = k; break; }
+  for (let k = tail; k < tail + 9 && k < s.length - 1; k++) if (starts(k)) { tail = k; break; }
+  return `${s.slice(0, head)}…${s.slice(tail)}`;
 }
 
 export const clip = (s: string, max: number) => (s.length > max ? s.slice(0, max - 1) + "…" : s);
@@ -381,6 +480,8 @@ const code = (s: string, max = 80) => {
   return t.includes("`") ? `\`\` ${t} \`\`` : `\`${t}\``;
 };
 
+/** Every character that means something in markdown or HTML, or could start a link, as an entity: safe inside a raw tag. */
+const mdRaw = (t: string) => t.replace(/\s+/g, " ").replace(/[^\w ]|_/g, (c) => (c.charCodeAt(0) < 128 ? `&#${c.charCodeAt(0)};` : c));
 const mdEsc = (t: string) => t.replace(/[\\[\]*_`<>$|]/g, (c) => `&#${c.charCodeAt(0)};`);
 const dim = (s: string) => `<span style="color:var(--vscode-descriptionForeground);">${s}</span>`;
 const linked = (label: string, loc: Loc | undefined, title: string) => (loc ? `[${label}](${gotoUri(loc)} "${title}")` : label);
@@ -408,18 +509,84 @@ const openLink = (e: Explained) =>
 /** The words a side starts with, as the start of a cell. */
 const opened = (parts: Part[]) => parts.map((x, k) => (k === 0 && typeof x === "string" ? capital(x) : x));
 
-/** Actual or expected as markdown: the words plain, the types as code, a linked type going to its declaration. */
-const sideMd = (parts: Part[], max = 44) =>
-  parts.map((x) => (typeof x === "string" ? mdEsc(x) : x.at ? `[${code(x.code, max)}](${gotoUri(x.at)} "Go to declaration")` : code(x.code, max))).join("");
+const TONE_COLOR: Partial<Record<Tone, string>> = {
+  str: "debugTokenExpression-string",
+  num: "debugTokenExpression-number",
+  bool: "debugTokenExpression-boolean",
+  type: "symbolIcon-interfaceForeground",
+};
+
+/**
+ * A type in the hover. A markdown code span can hold neither colors nor links, so one with names, values or members to mark
+ * is written as the HTML that VS Code lets through: `<code>`, and `<span>` with theme colors.
+ */
+function typeMd(text: string, o: { names?: TypeNames | undefined; at?: Loc | undefined; members?: { shown: TypeMember[]; hidden: number } | undefined } = {}): string {
+  const all = tokens(text, o.names);
+  if (!o.members && !all.some((x) => x.tone && TONE_COLOR[x.tone])) return linked(code(text, Infinity), o.at, "Go to declaration");
+  const piece = (x: Token, bad: boolean) => {
+    const color = x.tone && TONE_COLOR[x.tone];
+    const style = `${color ? `color:var(--vscode-${color});` : ""}${bad ? "background-color:var(--vscode-inputValidation-errorBackground);" : ""}`;
+    const body = bad ? `<strong>${mdRaw(x.text)}</strong>` : mdRaw(x.text);
+    return style ? `<span style="${style}"${bad ? ' title="Not assignable to the expected type"' : ""}>${body}</span>` : body;
+  };
+  // A name goes to its definition; the rest of the type to where the property is declared.
+  const run = (list: Token[], bad: boolean) => {
+    let out = "";
+    for (let k = 0; k < list.length; ) {
+      const own = list[k]!.at;
+      let end = k + 1;
+      if (!own) while (end < list.length && !list[end]!.at) end++;
+      const inner = list.slice(k, end).map((x) => piece(x, bad)).join("");
+      out += own ? linked(inner, own, "Go to definition") : linked(inner, o.at, "Go to declaration");
+      k = end;
+    }
+    return out;
+  };
+  const body = o.members
+    ? o.members.shown.map((m) => run(tokens(m.text, o.names), m.fails)).join(mdRaw(" | ")) + (o.members.hidden ? mdRaw(` | …(+${o.members.hidden})`) : "")
+    : run(all, false);
+  return `<code>${body}</code>`;
+}
+
+/** Actual or expected as markdown: the words plain, the types as code. */
+function sideMd(i: Row, parts: Part[], max: number): { md: string; told: boolean } {
+  let told = !partly(i);
+  const md = parts
+    .map((x) => {
+      if (typeof x === "string") return mdEsc(x);
+      const w = written(i, x, x.members ? Math.max(max, 64) : max);
+      if (x.own) told = w.told;
+      const name = w.name ? typeMd(w.name.text, { names: { [w.name.text]: w.name.at ?? null } }) : "";
+      if (name && !w.members) return name;
+      return (name ? `${name} = ` : "") + typeMd(w.code, { names: x.names, at: x.at, members: w.members && { shown: w.members, hidden: w.hidden } });
+    })
+    .join("");
+  return { md, told };
+}
+
+/** A context line as markdown. */
+const contextMd = (c: Context) => c.map((x) => (typeof x === "string" ? mdEsc(x) : linked(code(x.code, 100), x.at, "Go to this property"))).join("");
 
 /** Where this is in the reader's code. For something missing, that is the property it is missing from. */
 const mineLoc = (i: Issue) => (i.input ? i.target : i.source) ?? i.parent?.source;
 /** The reader's own code first: that is what they came to change. The other side only when there is nothing else. */
 const ownLoc = (i: Issue) => mineLoc(i) ?? (i.input ? i.source : i.target);
 
+/** Where the thing at `path`, which these rows are all inside, is in the reader's code; else where it is required. */
+function stopAt(rows: Issue[], path: string): Loc | undefined {
+  // `items[]` and `control<T>` are the property before the bracket.
+  const names = [path, path.replace(/(?:\[[^\]"]*\]|<[^>]*>)+$/, "")];
+  for (const name of names) {
+    const stops = rows.flatMap((i) => i.trail?.filter((s) => s.path === name) ?? []);
+    const loc = stops.find((s) => s.mine)?.mine ?? stops.find((s) => s.theirs)?.theirs;
+    if (loc) return loc;
+  }
+  return undefined;
+}
+
 /** The name of a row, its last part bold and linked. */
 function nameMd(i: Issue, label = pathLabel(i)): string {
-  const [lead, leaf] = splitLabel(clipPath(label, 40));
+  const [lead, leaf] = splitLabel(clipPath(label, 48));
   return (lead ? dim(mdEsc(lead)) : "") + linked(`**${mdEsc(leaf)}**`, ownLoc(i), "Go to the code");
 }
 
@@ -461,38 +628,9 @@ function inDiagnostic(e: Explained, r: DiagnosticRange): Row[] {
   const own = pointedAt(issues, r).filter((i) => !further.has(i));
   // The name that is not expected and the similar one that is missing beside it are two halves of one mistake.
   const halves = issues.filter(
-    (i) => i.kind === "missing" && !own.includes(i) && i.lookalikes && own.some((o) => o.kind === "unknown-prop" && parentPath(o.path) === parentPath(i.path) && i.lookalikes!.includes(leafName(o))),
+    (i) => i.kind === "missing" && !own.includes(i) && i.lookalikes && own.some((o) => o.kind === "unknown-prop" && parentPath(o.path) === parentPath(i.path) && i.lookalikes!.some((x) => x.name === leafName(o))),
   );
   return [...own, ...halves];
-}
-
-/** A row of the hover, which may stand for several variants of a union that get the same property wrong in different ways. */
-type HoverRow = Row & { merged?: number };
-
-/**
- * One row for a property that is wrong in several variants of the same union, whatever each has there: `string | boolean`.
- * Only when the same thing is required of all of them; the panel keeps a row for each.
- */
-function acrossVariants(rows: Row[]): HoverRow[] {
-  const out: HoverRow[] = [];
-  const byKey = new Map<string, number>();
-  for (const i of rows) {
-    const key = i.variant && i.kind === "wrong-type" && !i.union && !i.also && i.actual !== undefined
-      ? JSON.stringify([i.variant.at, i.path, !!i.input, i.expected, i.full?.expected, i.target?.file, i.target?.start])
-      : undefined;
-    const k = key === undefined ? undefined : byKey.get(key);
-    if (k === undefined) {
-      if (key !== undefined) byKey.set(key, out.length);
-      out.push(i);
-      continue;
-    }
-    const first = out[k]!;
-    const actual = [...new Set([...unionMembers(first.actual!), ...unionMembers(i.actual!)])].map((t) => (/=>/.test(t) && !t.startsWith("(") ? `(${t})` : t)).join(" | ");
-    const labels = [...new Set([...first.variant!.labels, ...i.variant!.labels])];
-    const { note: _one, within: _some, ...rest } = first;
-    out[k] = { ...rest, actual, variant: { ...first.variant!, labels }, merged: (first.merged ?? 1) + 1 };
-  }
-  return out;
 }
 
 const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((x, k) => x === b[k]);
@@ -501,94 +639,102 @@ const namesIn = (path: string) => steps(path).filter((s) => s.kind === "prop" ||
 
 const leafName = (i: Issue) => namesIn(i.path).at(-1) ?? "";
 const partly = (i: Issue) => !!i.union && i.union.members.length < i.union.size;
-/** Which variant a row was compared with, whether its tag says so or it is the nearest one. */
-const VARIANT_NOTE = /^(?:closest match|matching variant)/;
-/** A note that says more than which variant or member a row is about. */
-const tellingNote = (i: Issue) => !!i.note && !/^when /.test(i.note) && !VARIANT_NOTE.test(i.note) && !/ properties missing: /.test(i.note);
-
 /** The name an unexpected property was probably meant to have. */
-const hinted = (i: Issue) => (i.kind === "rename" ? i.expected : i.kind === "unknown-prop" ? /^did you mean "([^"]+)"/.exec(i.note ?? "")?.[1] : undefined);
+const hinted = (i: Issue) => (i.kind === "rename" ? i.expected : i.hint?.fits ? i.hint.name : undefined);
 
 /**
  * Whether TypeScript's message is already as easy to read as ours would be: a plain sentence about this very value, or about
  * these very properties, with nothing to add to it.
  */
-function isPlain(rows: HoverRow[], r: DiagnosticRange): boolean {
+function isPlain(rows: Row[], r: DiagnosticRange): boolean {
   const { told } = r;
   if (told.structural) return false;
   return rows.every((i) => {
-    if (i.input || i.merged || i.also || i.lookalikes || locationOf(i) || (i.variant && i.variant.labels.length < i.variant.size)) return false;
+    if (i.input || i.also || i.lookalikes || locationOf(i) || (i.within && i.within.members.length < i.within.size)) return false;
     if (hinted(i)) return told.suggests;
-    if (tellingNote(i)) return false;
+    // TypeScript names the first member that does not fit; the others are news.
+    if ((i.union && partly(i) && i.union.members.length > 1) || i.hint || i.note || i.elements) return false;
     if (i.kind === "missing") return told.missing.includes(leafName(i));
     if (i.kind === "unknown-prop") return told.excess === leafName(i);
     return rows.length === 1 && samePlace(i.path, r.path ?? "", true);
   });
 }
 
-/** What else has to be known about a row: which variants, how many elements, a similar name. */
-function qualifiers(i: HoverRow, shared: string | undefined): string[] {
-  const own = noteOf(i);
-  const v = i.variant;
-  return [
-    ...(v && v.labels.length < v.size && !own ? [`in ${v.labels.length} of ${v.size} variants`] : []),
-    ...(!v && i.within ? [`in ${unionPhrase(i.within)}`] : []),
-    ...(own && own !== shared ? [own] : []),
-    ...(i.also ? [i.also] : []),
-    ...(i.lookalikes ? [lookalikeText(i)!] : []),
-  ].map(mdEsc);
+/** The context all rows share, so it is said once above them. */
+function sharedContext(rows: Row[]): Context | undefined {
+  const first = conditionOf(rows[0]!);
+  return first && rows.length > 1 && rows.every((i) => plainContext(conditionOf(i) ?? []) === plainContext(first)) ? first : undefined;
 }
 
-const after = (notes: string[]) => (notes.length ? ` ${dim(`· ${notes.join(" · ")}`)}` : "");
+/** What a value is called when it is spoken of as a whole: `settings`, `<Button>`, `return value of start`. */
+function groupName(e: Explained): string | undefined {
+  const s = e.subject;
+  if (s?.kind === "return") {
+    const fn = s.title.find((x) => typeof x !== "string");
+    return fn && typeof fn !== "string" ? `the return value of ${code(fn.code, 48)}` : "the return value";
+  }
+  if (s && !/^argument \d+$/.test(s.name)) return code(s.name, 48);
+  return !s && e.rootLabel ? code(shortRoot(e.rootLabel), 48) : undefined;
+}
+
+/** What else is wrong with the same value, for an error that needs no explanation itself. */
+function othersLine(e: Explained, rows: Row[]): string | undefined {
+  const n = ordered(e.result.issues).length - rows.length;
+  if (n < 1) return undefined;
+  const name = groupName(e);
+  return `${n}${e.result.truncated ? "+" : ""} other issue${n === 1 && !e.result.truncated ? "" : "s"}${name ? ` in ${name}` : ""}`;
+}
 
 /** One sentence that says more than a comparison would, when there is one: where it is, what it is called, what it was meant to be. */
-function hoverFact(rows: HoverRow[], r: DiagnosticRange): string | undefined {
+function hoverFact(rows: Row[], r: DiagnosticRange): string | undefined {
   const first = rows[0]!;
   const place = locationOf(first);
-  const notes = qualifiers(first, undefined);
-  const alike = (i: HoverRow) => i.kind === "missing" && !i.input && !i.lookalikes && locationOf(i) && parentPath(i.path) === parentPath(first.path) && qualifiers(i, undefined).join() === notes.join();
+  const notes = contextOf(first);
+  const after = notes.length ? ` ${dim(`· ${notes.map(contextMd).join(" · ")}`)}` : "";
+  const alike = (i: Row) => i.kind === "missing" && !i.input && !i.lookalikes && locationOf(i) && parentPath(i.path) === parentPath(first.path) && contextText(i).join() === contextText(first).join();
   if (place && rows.every((i) => alike(i) && parentPath(locationOf(i)!.path) === parentPath(place.path))) {
-    const link = (i: HoverRow, text: string) => linked(text, locationOf(i)!.loc, "Go to this property");
-    if (rows.length === 1) return `${nameMd(first)} exists at ${link(first, code(place.path, 72))}${after(notes)}`;
+    const link = (i: Row, text: string) => linked(text, locationOf(i)!.loc, "Go to this property");
+    if (rows.length === 1) return `${nameMd(first)} exists at ${link(first, code(place.path, 72))}${after}`;
     const lead = parentPath(displayPath(first));
-    return `${lead ? dim(mdEsc(`${readable(lead)}: `)) : ""}${nameList(rows.map((i) => link(i, `**${mdEsc(splitLabel(pathLabel(i))[1])}**`)))} exist under ${code(parentPath(place.path), 72)}${after(notes)}`;
+    return `${lead ? dim(mdEsc(`${readable(lead)}: `)) : ""}${nameList(rows.map((i) => link(i, `**${mdEsc(splitLabel(pathLabel(i))[1])}**`)))} exist under ${code(parentPath(place.path), 72)}${after}`;
   }
   // The rest is about the one thing under the squiggle, next to a sentence that already names it.
   if (rows.length > 1 || r.told.structural || first.input || !samePlace(first.path, r.path ?? "", true)) return undefined;
   const meant = hinted(first);
   if (meant) return r.told.suggests ? undefined : `Did you mean ${linked(code(meant), first.kind === "rename" ? first.target : undefined, "Go to declaration")}?`;
   const u = first.union;
-  if (!u) return undefined;
-  if (partly(first)) return u.members.length > 1 ? `Incompatible members: ${code(u.members.map((m) => m.label).join(" | "), 100)}${after(notes)}` : undefined;
   // TypeScript widened the value to `string`. Its real type is the type of one property of the object that is wanted.
-  if (u.name && u.fits && r.told.source !== u.name) return `${linked(code(u.name), u.decl, "Go to the union")} matches the expected ${code(u.fits)} property${after(notes)}`;
+  if (u?.name && u.fits && !partly(first) && r.told.source !== u.name) return `${linked(code(u.name), u.decl, "Go to definition")} matches the expected ${code(u.fits)} property${after}`;
   return undefined;
 }
 
-/** How much of a union fails, by name while the names are few. */
-function unionText(i: Issue): string {
-  const u = i.union;
-  if (!u || !partly(i) || u.members.length === 1) return unionNote(i);
-  const names = u.members.map((m) => m.label).join(" | ");
-  return names.length <= 48 ? `${names} ${i.input ? "are not accepted" : "are incompatible"}` : unionNote(i);
-}
-
 /** Actual and expected as cells. Types that look the same once shortened are written out as far as it takes. */
-function cells(i: HoverRow, shared: string | undefined): [string, string] {
+function cells(i: Row, shared: string | undefined): [string, string] {
   const { actual, expected } = sides(i);
-  let [has, needs] = [sideMd(opened(i.union?.name && !i.input ? [{ code: i.union.name, ...(i.union.decl ? { at: i.union.decl } : {}) }] : actual)), sideMd(opened(expected))];
+  let [has, needs] = [sideMd(i, opened(actual), 44), sideMd(i, opened(expected), 44)];
   const same = clipType(plainParts(actual), 44) === clipType(plainParts(expected), 44) || plainParts(actual) === "{…}";
   if (same && !i.input && i.full && i.full.actual !== i.full.expected) {
     const max = [44, 100, 400].find((n) => clipType(i.full!.actual, n) !== clipType(i.full!.expected, n)) ?? 100;
     const at = expected.find((x) => typeof x !== "string")?.at;
-    [has, needs] = [code(i.full.actual, max), sideMd([{ code: i.full.expected, ...(at ? { at } : {}) }], max)];
+    const full = (text: string, names?: TypeNames, to?: Loc) => ({ md: typeMd(clipType(text, max), { names, at: to }), told: !partly(i) });
+    [has, needs] = [full(i.full.actual, i.names?.actual), full(i.full.expected, i.names?.expected, at)];
   }
   const place = locationOf(i);
-  const some = unionText(i);
-  const notes = [...(place ? [`Exists at ${linked(code(place.path, 56), place.loc, "Go to this property")}`] : []), ...(some ? [mdEsc(some)] : []), ...qualifiers(i, shared)];
+  const told = i.input ? needs.told : has.told;
+  const notes = [
+    ...(place ? [`Exists at ${linked(code(place.path, 56), place.loc, "Go to this property")}`] : []),
+    ...(told ? [] : [mdEsc(failing(i)), ...(i.also ? [mdEsc(i.also)] : [])]),
+    ...contextOf(i, shared).map(contextMd),
+  ];
   const note = notes.length ? `<br>${dim(notes.join(" · "))}` : "";
   // A note goes with the side it is about: the union is on the accepting side only when the value comes in.
-  return i.input ? [has, needs + note] : [has + note, needs];
+  return i.input ? [has.md, needs.md + note] : [has.md + note, needs.md];
+}
+
+/** The members that fail by name while the names are few, or else how many. */
+function failing(i: Issue): string {
+  const names = i.union?.members.map((m) => m.label).join(" | ") ?? "";
+  return i.union && i.union.members.length > 1 && names.length <= 48 ? `${names} ${i.input ? "are not accepted" : "are incompatible"}` : unionNote(i);
 }
 
 /** What every row's path starts with, said once above them. A function is one thing, as in the panel. */
@@ -604,7 +750,7 @@ function commonPath(rows: Row[]): string {
 }
 
 /** The row TypeScript's message is about, first when it would otherwise be among those that are only counted. */
-function primaryFirst(rows: HoverRow[], r: DiagnosticRange): HoverRow[] {
+function primaryFirst(rows: Row[], r: DiagnosticRange): Row[] {
   const base = namesIn(r.path ?? "");
   const at = rows.findIndex((i) => {
     const path = namesIn(i.path);
@@ -616,16 +762,19 @@ function primaryFirst(rows: HoverRow[], r: DiagnosticRange): HoverRow[] {
 const cell = (s: string) => s.replace(/\|/g, "\\|").replace(/\s*\n\s*/g, " ");
 
 /** The panel's comparison, for the error under the cursor: the first rows, and how many there are. */
-function hoverTable(e: Explained, all: HoverRow[], r: DiagnosticRange, shared: string | undefined): { lines: string[]; more: string } {
+function hoverTable(e: Explained, all: Row[], r: DiagnosticRange, context: Context | undefined): { lines: string[]; more: string } {
   const rows = primaryFirst(all, r);
   const shown = rows.slice(0, MAX_HOVER_ROWS);
-  // A row that stands for several variants counts for each, as in the panel.
-  const count = (list: HoverRow[]) => list.reduce((n, i) => n + (i.merged ?? 1), 0);
-  const rest = count(rows) - count(shown);
+  const rest = rows.length - shown.length;
   const { truncated } = e.result;
   const parent = commonPath(rows);
-  const total = `${count(rows)}${truncated ? "+" : ""} mismatches`;
-  const above = [...(parent ? [mdEsc(clipPath(readable(parent), 56))] : []), ...(parent || rest || truncated ? [total] : [])];
+  const total = `${rows.length}${truncated ? "+" : ""} mismatches`;
+  const shared = context && plainContext(context);
+  const above = [
+    ...(parent ? [linked(mdEsc(clipPath(readable(parent), 56)), stopAt(rows, parent), "Go to the code")] : []),
+    ...(parent || rest || truncated ? [total] : []),
+    ...(context ? [contextMd(context)] : []),
+  ];
   return {
     lines: [
       ...(above.length ? [dim(above.join(" · ")), ""] : []),
@@ -645,7 +794,7 @@ function propertyLines(i: Issue): string[] {
   const out: string[] = [];
   if (real.length) out.push(`Exists at ${nameList(real.map(link), "or")}`);
   else if (guessed.length && !of("typescript").length) out.push(`Did you mean ${nameList(guessed.map(link), "or")}?`);
-  if (i.onMembers?.when) out.push(`${code(i.path)} exists when ${code(i.onMembers.when, 100)}`);
+  if (i.onMembers?.when) out.push(`Exists when ${code(whenText(i.onMembers.when), 100)}`);
   // Without a test for it, the variants' names; a written-out shape says less than the comparison does.
   else if (i.onMembers?.has.every((m) => /^[\w$.]+(?:<.*>)?$/.test(m))) out.push(`Only on ${nameList(i.onMembers.has.map((m) => code(m, 40)))}`);
   return out;
@@ -664,31 +813,22 @@ export function hoverMarkdown(e: Explained, offset = e.start): string | undefine
     const lines = asked ? propertyLines(asked) : [];
     return lines.length ? inOneLine(lines, openLink(e)) : undefined;
   }
-  const rows = withoutKnownVariant(acrossVariants(inDiagnostic(e, range)));
+  const rows = inDiagnostic(e, range);
   if (!rows.length) return undefined;
-  // The nearest variant is a guess, so it is said, but once.
-  const guesses = new Set(rows.map((i) => (/^closest match/.test(i.note ?? "") ? noteOf(i)! : "")));
-  const shared = rows.length > 1 && guesses.size === 1 ? [...guesses][0] || undefined : undefined;
+  const context = sharedContext(rows);
   const notices = [
-    ...(shared ? [dim(mdEsc(capital(shared)))] : []),
     ...(e.overloaded ? [dim("Overloaded call: compared with one overload.")] : []),
     ...(e.result.incomplete ? ["$(warning) Too large to analyse fully: some mismatches may be missing."] : []),
   ];
   const fact = hoverFact(rows, range);
   if (fact) return inOneLine([fact, ...notices], openLink(e));
-  if (isPlain(rows, range)) return undefined;
-  const { lines, more } = hoverTable(e, rows, range, shared);
+  if (isPlain(rows, range)) {
+    const others = othersLine(e, rows);
+    return others && `${others} · ${openLink(e)}`;
+  }
+  const { lines, more } = hoverTable(e, rows, range, context);
   return [...lines, "", [...notices, [more, openLink(e)].filter(Boolean).join(" &ensp; ")].join("  \n")].join("\n");
 }
-
-/** The variant its own tag names is the one the reader wrote: said only where two rows are told apart by it. */
-const withoutKnownVariant = (rows: HoverRow[]): HoverRow[] =>
-  rows.map((i) => {
-    if (!i.note?.startsWith("matching variant") || rows.some((x) => x !== i && x.path === i.path)) return i;
-    const { note, ...rest } = i;
-    const left = note.replace(/^matching variant: .*?(?: · |$)/, "");
-    return left ? { ...rest, note: left } : rest;
-  });
 
 const inOneLine = (lines: string[], way: string) => (lines.length === 1 ? `${lines[0]} &ensp; ${way}` : [...lines, way].join("  \n"));
 
@@ -709,7 +849,10 @@ export function inlineText(e: Explained, max = 2): string {
 /** A piece of a card title: plain words, words that step back, or a name or type set as code. A type can lead to its declaration. */
 export type Seg = string | { muted: string } | { code: string; tone?: "type"; at?: Loc };
 
-const nameSeg = (i: Issue): Seg => ({ code: clipPath(pathLabel(i), 48) });
+const nameSeg = (i: Issue): Seg => {
+  const at = ownLoc(i);
+  return { code: clipPath(pathLabel(i), 72), ...(at ? { at } : {}) };
+};
 
 /** One problem: what is wrong and with which thing. The types are right underneath, so they are not said twice. */
 function titleFor(e: Explained, i: Issue): Seg[] {
@@ -762,7 +905,7 @@ function clipSegs(segs: Seg[], max: number): Seg[] {
 function identity(e: Explained): Seg[] {
   if (e.subject && (e.subject.kind !== "variable" || !e.rootLabel)) return e.subject.title.map((x, k) => (k === 0 && typeof x === "string" ? capital(x) : x));
   if (!e.rootLabel) return [];
-  return e.rootSegs && shortRoot(e.rootLabel) === e.rootLabel ? clipSegs(e.rootSegs, 72) : [{ code: clip(shortRoot(e.rootLabel), 72) }];
+  return e.rootSegs ? clipSegs(shortRoot(e.rootLabel) === e.rootLabel ? e.rootSegs : e.rootSegs.slice(0, 1), 96) : [{ code: clip(shortRoot(e.rootLabel), 72) }];
 }
 
 /** A card's heading: the one problem in words, or what was compared and how much of it is wrong. */
@@ -771,9 +914,9 @@ export function summarize(e: Explained): Seg[] {
   if (e.object) {
     const issues = e.result.issues;
     const { declared, label } = e.object;
-    const type: Seg = declared?.name ? { code: clip(declared.name, 60), tone: "type", at: declared.loc } : { code: clip(label, 60) };
+    const type: Seg = declared?.name ? { code: clip(declared.name, 60), tone: "type", at: declared.loc } : { code: clip(label, 60), ...(declared?.titled ? { tone: "type", at: declared.loc } : {}) };
     const inside = !!e.object.declared?.inside;
-    if (issues.length === 1) return [{ code: issues[0]!.path }, inside ? " doesn't exist on an object in " : " doesn't exist on ", type];
+    if (issues.length === 1) return [{ code: issues[0]!.path, ...(issues[0]!.source ? { at: issues[0]!.source } : {}) }, inside ? " doesn't exist on an object in " : " doesn't exist on ", type];
     return many(issues.length, "properties don't exist", inside ? ["An object in ", type] : [type]);
   }
   const issues = ordered(e.result.issues);
@@ -798,51 +941,93 @@ export interface PanelItem {
   lineAt?: (loc: Loc) => number;
 }
 
-const TYPE_TOKEN = /"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`|\b(?:undefined|null|true|false)\b|(?<![\w$])-?\d+(?:\.\d+)?\b/g;
-/** Type text with restrained theme colors: only literal values, and undefined/null in the warning color. */
-function typeHtml(t: string): string {
-  let out = "";
-  let last = 0;
-  for (const m of t.matchAll(TYPE_TOKEN)) {
-    const tok = m[0];
-    const cls = /^["'`]/.test(tok) ? "t-str" : /^-?\d/.test(tok) ? "t-num" : tok === "undefined" || tok === "null" ? "t-nil" : "t-bool";
-    out += html(t.slice(last, m.index)) + `<span class="${cls}">${html(tok)}</span>`;
-    last = m.index! + tok.length;
-  }
-  return out + html(t.slice(last));
-}
-const typeCode = (t: string) => `<code>${typeHtml(t)}</code>`;
-
-/** Lets a long path wrap at its dots, and a very long name between its words rather than mid-word. */
+/** Text that may break where it reads well: at separators, and between the words of a long name rather than inside one. */
 const wbr = (x: string) =>
   html(x)
     .replace(/([.[›])/g, "<wbr>$1")
-    .replace(/[A-Za-z0-9]{24,}/g, (word) => word.replace(/([a-z0-9])([A-Z])/g, "$1<wbr>$2"));
-/** Path with its parent part muted and the last segment emphasised; `<wbr>` lets long names wrap. */
+    .replace(/[A-Za-z0-9]{18,}/g, (word) => word.replace(/([a-z0-9])([A-Z])/g, "$1<wbr>$2"));
+/** The same inside a type: `name: T` stays together, and a line ends with its `|`. */
+const typeBreaks = (x: string) => wbr(x).replace(/: /g, ":&nbsp;").replace(/ \| /g, "&nbsp;| ").replace(/([/_-])(?=\w)/g, "$1<wbr>");
+
+/** Type text in the theme's colors. A name leads to its definition; the rest, when there is `at`, to where the property is declared. */
+function typeHtml(text: string, names?: TypeNames, at?: Loc): string {
+  const list = tokens(text, names);
+  const piece = (x: Token) => (x.tone ? `<span class="t-${x.tone}">${typeBreaks(x.text)}</span>` : typeBreaks(x.text));
+  if (!at && !list.some((x) => x.at)) return list.map(piece).join("");
+  let out = "";
+  for (let k = 0; k < list.length; ) {
+    const own = list[k]!.at;
+    let end = k + 1;
+    if (!own) while (end < list.length && !list[end]!.at) end++;
+    const run = list.slice(k, end);
+    const said = run.map((x) => x.text).join("");
+    out += own ? gotoLink(own, run.map(piece).join(""), "goto type", "Go to definition", `${said}, go to definition`) : /\w/.test(said) ? gotoLink(at, run.map(piece).join(""), "goto type", "Go to declaration", `${said}, go to declaration`) : run.map(piece).join("");
+    k = end;
+  }
+  return out;
+}
+const typeCode = (t: string, names?: TypeNames, at?: Loc) => `<code>${typeHtml(t, names, at)}</code>`;
+
+/** Path with its parent part muted and the last segment emphasised. */
 function pathHtml(label: string): string {
   const [lead, leaf] = splitLabel(label);
   return `${lead ? `<span class="pre">${wbr(lead)}</span>` : ""}<b>${wbr(leaf)}</b>`;
 }
 
-/** `name` is what a screen reader says when the visible text is only a number or a symbol. */
-const gotoButton = (loc: Loc | undefined, text: string, cls: string, title: string, name?: string) =>
-  loc ? `<button type="button" class="${cls}" data-file="${html(loc.file)}" data-start="${loc.start}" title="${html(title)}"${name ? ` aria-label="${html(name)}"` : ""}>${text}</button>` : text;
+/**
+ * A way into the code. Inline text with the role of a link rather than a button, which would be one box that long types cannot
+ * wrap through. `name` is what a screen reader says when the visible text is only a number, a symbol or part of a type.
+ */
+const gotoLink = (loc: Loc | undefined, text: string, cls: string, title: string, name?: string) =>
+  loc ? `<span role="link" tabindex="0" class="${cls}" data-file="${html(loc.file)}" data-start="${loc.start}" title="${html(title)}"${name ? ` aria-label="${html(name)}"` : ""}>${text}</span>` : text;
 
-const lineButton = (loc: Loc, line: number, text: string, cls: string) => gotoButton(loc, text, cls, `Go to line ${line}`, `Go to line ${line}`);
+const lineButton = (loc: Loc, line: number, text: string, cls: string) => gotoLink(loc, text, cls, `Go to line ${line}`, `Go to line ${line}`);
 
 /** Member lists longer than this stay behind their count even when only some members fail. */
 const OPEN_MEMBERS = 8;
-/** A type written out past this is cut in the row and given in full behind the same control as the members. */
-const LONG_TYPE = 80;
+/** A type written out past this is cut in the row and given in full behind a control. */
+const LONG_TYPE = 160;
+/** How much of a union is written out in a row. */
+const LONG_UNION = 120;
 
-const chip = (m: UnionGroup["members"][number]) => gotoButton(m.loc, `<code class="chip"${m.short ? ` title="${html(m.label)}"` : ""}>${typeHtml(m.short ?? m.label)}</code>`, "goto", "Go to this member");
+const chip = (m: UnionGroup["members"][number]) => gotoLink(m.loc, `<code class="chip">${typeHtml(m.label)}</code>`, "goto", "Go to this member");
 const chips = (list: UnionGroup["members"]) => `<span class="chips">${list.map(chip).join(" ")}</span>`;
 
-/** A type that is also the way to its declaration: underlined, rather than an arrow beside it. */
-const typeLink = (text: string, at: Loc | undefined, title: string) => gotoButton(at, typeCode(text), "goto type", title, `${text}, ${title.charAt(0).toLowerCase()}${title.slice(1)}`);
+const typeLink = (text: string, at: Loc | undefined, title: string) => gotoLink(at, `<code>${wbr(text)}</code>`, "goto type", title);
 
-const sideHtml = (parts: Part[]) =>
-  opened(parts).map((x) => (typeof x !== "string" ? typeLink(clipType(x.code, LONG_TYPE), x.at, "Go to declaration") : x === "Missing" ? `<span class="absent">${x}</span>` : `<span class="dim">${html(x)}</span>`)).join("");
+/** A member that does not fit, marked where it stands: tinted and underlined as errors are, and said for a screen reader. */
+const failingHtml = (content: string, i: Issue) => {
+  const said = i.input ? "Not accepted here" : "Not assignable to the expected type";
+  return `<span class="bad" title="${said}">${content}<span class="sr"> (${i.input ? "not accepted" : "incompatible"})</span></span>`;
+};
+
+/** One side of a row, and what is left to be said in words because the type written there cannot show it. */
+function sideHtml(i: Row, parts: Part[]): { text: string; told: boolean; cut: string[] } {
+  let told = !partly(i);
+  const cut: string[] = [];
+  const text = opened(parts)
+    .map((x) => {
+      if (typeof x === "string") return x === "Missing" ? `<span class="absent">${x}</span>` : `<span class="dim">${html(x)}</span>`;
+      const w = written(i, x, x.members ? LONG_UNION : LONG_TYPE);
+      if (x.own) told = w.told;
+      const full = x.members ? x.members.map((m) => m.text).join(" | ") : x.code;
+      if (w.name && !w.members) cut.push(`${w.name.text} = ${full}`);
+      else if (w.hidden || w.code !== x.code) cut.push(full);
+      const name = w.name ? `<code>${gotoLink(w.name.at, `<span class="t-type">${wbr(w.name.text)}</span>`, "goto type", "Go to definition")}${w.members ? " = " : ""}</code>` : "";
+      if (name && !w.members) return name;
+      if (!w.members) return typeCode(w.code, x.names, x.at);
+      const members = w.members.map((m) => (m.fails ? failingHtml(typeHtml(m.text, x.names), i) : typeHtml(m.text, x.names)));
+      return `${name}<code>${[...members, ...(w.hidden ? [`…(+${w.hidden})`] : [])].join("&nbsp;| ")}</code>`;
+    })
+    .join("");
+  return { text, told, cut };
+}
+
+/** Tests joined by `||` and `&&`, each of which stays on one line while there is room for it. */
+const conditionHtml = (code: string) => `<code>${code.split(/(?<= (?:\|\||&&)) /).map((x) => `<span class="nw">${typeHtml(x)}</span>`).join(" ")}</code>`;
+
+/** A context line: its words, and the code in them. */
+const contextHtml = (c: Context) => c.map((x) => (typeof x === "string" ? html(x) : gotoLink(x.at, conditionHtml(x.code), "goto", "Go to this property"))).join("");
 
 interface Compared {
   actual: string;
@@ -854,38 +1039,28 @@ interface Compared {
 /** Actual and expected with everything that qualifies them; unions go beside whichever side they are on. */
 function compared(i: Row, o: { shared: string | undefined; id: string }): Compared {
   const value = sides(i);
-  let actual = sideHtml(value.actual);
-  let expected = sideHtml(value.expected);
+  const [has, needs] = [sideHtml(i, value.actual), sideHtml(i, value.expected)];
+  const told = i.input ? needs.told : has.told;
   let beside = "";
   let more: string | undefined;
   const behind = (label: string, content: string) => {
     more = `<div class="all" id="${o.id}" hidden>${content}</div>`;
     return `<button type="button" class="toggle" aria-expanded="false" aria-controls="${o.id}">${label}</button>`;
   };
-  if (i.union) {
+  if (i.union && !told) {
+    // The type as written here has no room for the marks, so the members are named beside it.
     const u = i.union;
-    const whole = u.name ?? u.type ?? u.members.map((m) => m.label).join(" | ");
-    const short = u.name ? typeLink(u.name, u.decl, "Go to the union") : typeCode(clipType(whole, LONG_TYPE));
-    if (i.input) expected = `<span class="dim">must accept </span>${short}`;
-    else actual = short;
-    const note = unionNote(i);
-    const long = !u.name && whole.length > LONG_TYPE;
-    const some = u.members.length !== u.size;
-    // Some fail: which ones is the point, so a short list is in view. All fail: the name and the count say it.
-    if (long || u.members.length > OPEN_MEMBERS || (!some && note)) beside = behind(html(note || `all ${u.size} members`), `${long ? `<div>${typeCode(whole)}</div>` : ""}${chips(u.members)}`);
-    else if (note && u.members.length === 1) beside = `<span class="note">${chip(u.members[0]!)} ${loneNote(i)}</span>`;
-    else if (note) beside = `<span class="note">${html(note)}:</span>${chips(u.members)}`;
-  }
-  if (i.within) {
-    const u = i.within;
-    const phrase = `in ${unionPhrase(u, (n) => gotoButton(u.decl, `<code>${html(n)}</code>`, "goto", "Go to the union"))}`;
-    beside += u.members.length > OPEN_MEMBERS ? behind(phrase.replace(/<[^>]+>/g, ""), chips(u.members)) : `<span class="note">${phrase}</span>${chips(u.members)}`;
-  }
+    if (u.members.length > OPEN_MEMBERS) beside = behind(html(unionNote(i)), chips(u.members));
+    else if (u.members.length === 1) beside = `<span class="note">${chip(u.members[0]!)} ${i.input ? "is not accepted" : "is incompatible"}</span>`;
+    else beside = `<span class="note">${html(unionNote(i))}:</span>${chips(u.members)}`;
+  } else if (i.union && !partly(i) && !i.union.name && (i.input ? needs : has).cut.length) beside = behind(`all ${i.members?.length ?? i.union.size} members`, chips(i.union.members));
+  else if (!more && [...has.cut, ...needs.cut].some((t) => !i.union?.name || !t.startsWith(`${i.union.name} = `))) beside = behind("whole type", [...has.cut, ...needs.cut].map((t) => `<div>${typeCode(t, { ...i.names?.actual, ...i.names?.expected })}</div>`).join(""));
+  if (i.within && !i.when && i.within.members.length < i.within.size && i.within.members.length > 1 && !variantNames(i.within) && !more) beside += behind(html(`In ${unionPhrase(i.within)}`), chips(i.within.members));
   const place = locationOf(i);
-  if (place) actual += `<span class="note">Exists at ${typeLink(place.path, place.loc, "Go to this property")}</span>`;
-  const notes = [noteOf(i) === o.shared ? undefined : noteOf(i), i.also, lookalikeText(i)].flatMap((t) => (t ? [`<span class="note">${html(t)}</span>`] : [])).join("");
-  if (i.input) expected += beside + notes;
-  else actual += beside + notes;
+  const where = place ? `<span class="note">Exists at ${typeLink(place.path, place.loc, "Go to this property")}</span>` : "";
+  const counted = i.within && more ? `In ${unionPhrase(i.within)}` : undefined;
+  const notes = [...contextOf(i, o.shared).filter((c) => plainContext(c) !== counted).map(contextHtml), ...(i.also && !told ? [html(i.also)] : [])].map((t) => `<span class="note">${t}</span>`).join("");
+  const [actual, expected] = i.input ? [has.text + where, needs.text + beside + notes] : [has.text + where + beside + notes, needs.text];
   return { actual, expected, ...(more ? { more } : {}) };
 }
 
@@ -898,7 +1073,7 @@ function issueRow(i: Row, o: { label: string; at: string; shared: string | undef
   const c = compared(i, o);
   const cells =
     kindCell(i) +
-    `<span class="name" title="${html(pathLabel(i))}">${gotoButton(ownLoc(i), pathHtml(o.label), "goto", "Go to the code", pathLabel(i))}${o.at}</span>` +
+    `<span class="name" title="${html(pathLabel(i))}">${gotoLink(ownLoc(i), pathHtml(o.label), "goto", "Go to the code", pathLabel(i))}${o.at}</span>` +
     sideCell("now", "actual", c.actual) +
     sideCell("exp", "expected", c.expected);
   const cls = `r item k-${i.kind}`;
@@ -913,8 +1088,8 @@ function whereHtml(sites: { start: number; line: number }[] | undefined, file: s
 }
 
 /** What does not explain the error but has to stay within reach: TypeScript's whole message, copying, reporting. */
-const detailsHtml = (entries: { line: number; native: string }[], e: Explained, declared?: string) =>
-  `<details><summary>Details</summary>${declared ? `<div>Declared as</div><pre>${html(declared)}</pre>` : ""}<div class="${declared ? "said" : "lbl"}">TypeScript's message</div><pre>${entries
+const detailsHtml = (entries: { line: number; native: string }[], e: Explained, more: { title: string; text: string }[] = []) =>
+  `<details><summary>Details</summary>${more.map((x) => `<div class="part">${html(x.title)}</div><pre>${html(x.text)}</pre>`).join("")}<div class="${more.length ? "part" : "lbl"}">TypeScript's message</div><pre>${entries
     .map((x) => `${entries.length > 1 ? `line ${x.line}\n` : ""}${html(x.native)}`)
     .join("\n\n")}</pre>${actions(e)}</details>`;
 
@@ -923,7 +1098,7 @@ const titleHtml = (segs: Seg[]) =>
     .map((x) => {
       if (typeof x === "string") return html(x);
       if ("muted" in x) return `<span class="count">${html(x.muted)}</span>`;
-      return x.tone ? gotoButton(x.at, `<code class="t-type">${wbr(x.code)}</code>`, "goto type", "Go to declaration") : `<code>${wbr(x.code)}</code>`;
+      return gotoLink(x.at, `<code${x.tone ? ' class="t-type"' : ""}>${wbr(x.code)}</code>`, x.tone ? "goto type" : "goto", x.tone ? "Go to definition" : "Go to the code");
     })
     .join("");
 
@@ -947,25 +1122,36 @@ function propertyCard(item: PanelItem): string {
   const { label, declared, props, builtIn } = e.object!;
   const file = declared?.loc.file.split(/[\\/]/).pop();
   const single = e.result.issues.length === 1;
-  const context = declared ? `declared in ${gotoButton(declared.loc, `${html(file!)}:${declared.line}`, "goto type", "Go to the type")}` : "";
+  // The name in the title already leads there.
+  const context = declared && !declared.name && !declared.titled ? `declared in ${gotoLink(declared.loc, `${html(file!)}:${declared.line}`, "goto type", "Go to the type")}` : "";
+  const real = (i: Issue) => (i.alternatives ?? []).filter((a) => a.basis === "same-name");
+  const guessed = (i: Issue) => (i.alternatives ?? []).filter((a) => a.basis !== "same-name");
+  // A heading may speak for the whole column only when everything in it is of one kind: checked places, or guesses.
+  const all = e.result.issues;
+  const column = all.every((i) => real(i).length && !guessed(i).length && !i.onMembers) ? "Exists at" : all.every((i) => guessed(i).length && !real(i).length && !i.onMembers) ? "Did you mean" : "Where to look";
+  const said = single ? "" : column;
+  const places = (list: Alternative[]) => {
+    const differ = new Set(list.map((a) => a.type)).size > 1; // otherwise the type is one more thing to read that decides nothing
+    return list.map((a) => `<span class="place">${gotoLink(a.loc, `<code title="${html(a.type)}">${wbr(a.path)}</code>`, "goto type", `Go to this property: ${a.type}`)}${differ ? ` <span class="dim">${typeCode(a.type)}</span>` : ""}</span>`).join('<span class="dim"> or </span>');
+  };
   const found = (i: Issue) => {
-    const alternatives = (i.alternatives ?? [])
-      .map((a) => `<span class="alt ${a.basis}">${html(ALTERNATIVE_LEAD[a.basis])} ${gotoButton(a.loc, `<code>${html(a.path)}</code>`, "goto", "Go to this property")} ${typeCode(a.type)}</span>`)
-      .join("");
-    const members = i.onMembers ? `<span class="alt">only on ${i.onMembers.has.map(typeCode).join(", ")}</span><span class="alt dim">not on ${i.onMembers.lacks.map(typeCode).join(", ")}</span>` : "";
+    const lead = (basis: Alternative["basis"]) => (said === ALTERNATIVE_LEAD[basis] ? "" : `<span class="dim">${ALTERNATIVE_LEAD[basis]} </span>`);
+    const [there, maybe] = [real(i), guessed(i)];
+    const alternatives =
+      (there.length ? `<span class="alt">${lead("same-name")}${places(there)}</span>` : "") + (maybe.length ? `<span class="alt">${lead("similar-name")}${places(maybe)}<span class="dim">?</span></span>` : "");
+    const m = i.onMembers;
+    const members = !m ? "" : m.when ? `<span class="alt"><span class="dim">Exists when </span>${conditionHtml(whenText(m.when))}</span>` : `<span class="alt"><span class="dim">Only on </span>${m.has.map((x) => typeCode(x)).join(", ")}</span><span class="alt dim">not on ${m.lacks.map((x) => typeCode(x)).join(", ")}</span>`;
     const uses = i.uses && i.uses.length > 1 ? `<span class="note">used on ${i.uses.map((u) => lineButton({ file: e.fileName, start: u.start }, u.line, `L${u.line}`, "goto site")).join(" ")}</span>` : "";
     return (alternatives + members || `<span class="dim">no property of that name found</span>`) + uses;
   };
   const rows = e.result.issues
-    .map((i) => `<li class="r item prop k-${i.kind}">${kindCell(i)}<span class="name" title="${html(i.path)}">${gotoButton(i.source, `<b>${wbr(i.path)}</b>`, "goto", "Go to where it is used")}</span><span class="found">${found(i)}</span></li>`)
+    .map((i) => `<li class="r item prop k-${i.kind}">${kindCell(i)}<span class="name" title="${html(i.path)}">${gotoLink(i.source, `<b>${wbr(i.path)}</b>`, "goto", "Go to where it is used")}</span><span class="found">${found(i)}</span></li>`)
     .join("");
   const list = props
-    .map((p) => `<li>${gotoButton(p.loc, `<code>${html(p.name)}${p.optional ? "?" : ""}</code>`, "goto", "Go to this property")} <span class="dim">${typeCode(p.type)}</span></li>`)
+    .map((p) => `<li>${gotoLink(p.loc, `<code>${html(p.name)}${p.optional ? "?" : ""}</code>`, "goto", "Go to this property")} <span class="dim">${typeCode(p.type, p.names)}</span></li>`)
     .join("");
-  // Open only when it is the one lead there is: with a match to follow, the rest of the type can wait.
-  const lead = e.result.issues.some((i) => i.alternatives?.length || i.onMembers);
   const has = props.length
-    ? `<details class="has" data-k="${html(`${e.fileName}|${label}|props`)}"${!lead && props.length <= OPEN_MEMBERS ? " open" : ""}><summary>${props.length === 1 ? "1 available property" : `${props.length} available properties`}${builtIn ? `, plus ${builtIn} built-in` : ""}</summary><ul>${list}</ul></details>`
+    ? `<details class="has" data-k="${html(`${e.fileName}|${label}|props`)}"><summary>${props.length === 1 ? "1 available property" : `${props.length} available properties`}${builtIn ? `, plus ${builtIn} built-in` : ""}</summary><ul>${list}</ul></details>`
     : "";
   const lines = e.sites ? e.sites.map((s) => s.line) : [e.line];
   return card({
@@ -978,8 +1164,8 @@ function propertyCard(item: PanelItem): string {
     body:
       (single
         ? `<div class="lone">${found(e.result.issues[0]!)}</div>`
-        : `<div class="grid">${tableHead(["", "Property", "Where to look"], "prop")}<ul class="rows">${rows}</ul></div>`) + has,
-    footer: detailsHtml([{ line: e.line, native: e.native }], e),
+        : `<div class="grid">${tableHead(["", "Property", column], "prop")}<ul class="rows">${rows}</ul></div>`) + has,
+    footer: detailsHtml([{ line: e.line, native: e.native }], e, all.flatMap((i) => (i.onMembers?.when ? [{ title: `Has ${i.path}`, text: i.onMembers.has.join("\n") }, { title: `Does not have ${i.path}`, text: i.onMembers.lacks.join("\n") }] : []))),
   });
 }
 
@@ -997,20 +1183,55 @@ function sameRowsKey(e: Explained): string | undefined {
     const decl = at(i.target) ?? at(i.union?.decl);
     if (!decl && i.kind !== "unknown-prop") return undefined;
     anchored ||= !!decl;
-    rows.push([i.path, i.kind, i.expected, i.actual, i.note, i.lookalikes, locationOf(i), decl, i.union?.members.map((m) => m.label), i.within?.members.map((m) => m.label)]);
+    rows.push([i.path, i.kind, i.expected, i.actual, contextKey(i), i.lookalikes?.map((x) => x.name), locationOf(i), decl, i.union?.members.map((m) => m.label), i.within?.members.map((m) => m.label)]);
   }
   // The heading is part of what a card says: a wrong `return` never hides under the name of a variable.
   return anchored ? JSON.stringify([e.fileName, plainTitle(summarize(e)), rows, e.overloaded, e.result.truncated, e.result.incomplete]) : undefined;
 }
+
+/** What the rows call by name or cut short, written out: nothing the comparison leaves out is out of reach. */
+function fullTypes(issues: Row[]): { title: string; text: string }[] {
+  const out = new Map<string, string>();
+  for (const i of issues) {
+    if (i.union?.name && !out.has(i.union.name)) out.set(i.union.name, wrapList((i.members ?? []).filter((m) => m.text !== i.union!.name).map((m) => m.text)).join("\n") || i.union.members.map((m) => m.label).join(", "));
+    if (i.within && i.when) {
+      const title = plainContext(conditionOf(i)!);
+      out.set(title, [...new Set([...(out.get(title)?.split("\n") ?? []), ...i.within.members.map((m) => m.label)])].join("\n"));
+    }
+    if (i.lacking) out.set(`Missing from ${i.actual ?? "the value"}`, wrapList(i.lacking).join("\n"));
+  }
+  return [...out].map(([title, text]) => ({ title, text }));
+}
+
+const clamp = (n: number, low: number, high: number) => Math.min(high, Math.max(low, n));
+/**
+ * How wide the three columns want to be, in characters, from the longest thing in each. One answer for the whole panel, so
+ * columns line up from card to card; the stylesheet scales it down together when there is less room.
+ */
+function columnWidths(items: PanelItem[]): { name: number; actual: number; expected: number } {
+  let [name, actual, expected] = [0, 0, 0];
+  for (const { explained: e } of items) {
+    for (const i of combined(e.result.issues)) {
+      name = Math.max(name, pathLabel(i).length + 6); // and its line number
+      if (e.object) continue;
+      const value = sides(i);
+      actual = Math.max(actual, plainParts(value.actual).length);
+      expected = Math.max(expected, plainParts(value.expected).length);
+    }
+  }
+  return { name: clamp(name, 28, 72), actual: clamp(actual, 30, 56), expected: clamp(expected, 34, 64) };
+}
+/** Width of a character in the code font, a little over so a line that fits is not wrapped. */
+const CHAR = 7.4;
 
 function compareCard(group: PanelItem[], uid: () => string): string {
   const item = group[0]!;
   const { explained: e, codeLine, index, lineAt } = item;
   const issues = combined(e.result.issues);
   const others = group.map((g) => combined(g.explained.result.issues));
-  const all = new Set(issues.map((i) => noteOf(i) ?? ""));
   const single = issues.length === 1 && !e.result.truncated;
-  const shared = !single && all.size === 1 && [...all][0] ? [...all][0]! : undefined; // the same note on every row is said once
+  const context = sharedContext(issues); // the same condition on every row is said once
+  const shared = context && plainContext(context);
   const lineOfIssue = (i: Issue) => {
     const loc = mineLoc(i); // never the line of a declaration: "L12" always means the reader's code
     return loc && lineAt && loc.file === e.fileName ? lineAt(loc) : undefined;
@@ -1038,7 +1259,7 @@ function compareCard(group: PanelItem[], uid: () => string): string {
     if (many) return (single && line !== undefined && !sites.some((s) => s.line === line) ? rl(mineLoc(i)!, line) : "") + elsewhere(issues.indexOf(i));
     const loc = ownLoc(i);
     // One row in another file: which one, since no line of this file can be given.
-    if (single && loc && loc.file !== e.fileName) return gotoButton(loc, html(loc.file.split(/[\\/]/).pop()!), "goto rl", "Go to the code");
+    if (single && loc && loc.file !== e.fileName) return gotoLink(loc, html(loc.file.split(/[\\/]/).pop()!), "goto rl", "Go to the code");
     return line === undefined || line === (known ?? e.line) ? "" : rl(mineLoc(i)!, line);
   };
   const row = (i: Row, label: string, known?: number) => {
@@ -1053,13 +1274,14 @@ function compareCard(group: PanelItem[], uid: () => string): string {
     .map((c) => {
       // The heading of a single problem already names the function it is in.
       const lone = (i: Row) => (single && functionOf(displayPath(i)) ? labelWithin({ ...c, parent: functionOf(displayPath(i))! }, i) : pathLabel(i));
-      if (!c.parent || c.items.length < 2) return c.items.map((i) => row(i, clipPath(lone(i), 56))).join("");
+      if (!c.parent || c.items.length < 2) return c.items.map((i) => row(i, clipPath(lone(i), 120))).join("");
       const lines = new Set(c.items.map(lineOfIssue));
       const line = !many && lines.size === 1 ? [...lines][0] : undefined; // all on one line: the heading says which, once
       const rows = c.items.map((i) => row(i, labelWithin(c, i), line)).join("");
-      const at = line !== undefined && line !== e.line ? `<span class="rl">L${line}</span>` : "";
+      const inLine = c.items.find((i) => lineOfIssue(i) === line);
+      const at = line !== undefined && line !== e.line && inLine ? rl(mineLoc(inLine)!, line) : "";
       const name = readable(c.parent);
-      return `<li><details class="group" open data-k="${html(`${e.fileName}|${e.rootLabel ?? ""}|group|${c.parent}`)}"><summary class="gh" title="${html(name)}"><span class="pre">${wbr(clipPath(name, 72))}</span>${at}</summary><ul class="rows">${rows}</ul></details></li>`;
+      return `<li><details class="group" open data-k="${html(`${e.fileName}|${e.rootLabel ?? ""}|group|${c.parent}`)}"><summary class="gh" title="${html(name)}"><span class="name">${gotoLink(stopAt(c.items, c.parent), pathHtml(collapseRuns(name)), "goto", "Go to the code")}</span>${at}</summary><ul class="rows">${rows}</ul></details></li>`;
     })
     .join("")}</ul></div>`;
 
@@ -1075,9 +1297,9 @@ function compareCard(group: PanelItem[], uid: () => string): string {
   // A variable that is itself the mismatch: the heading names it and "Expected" already shows its type.
   const restated = single && issues[0]!.path === "" && !!e.rootLabel && root === shortRoot(e.rootLabel);
   const titled = restated || heading.includes(root.toLowerCase()) || (!single && identity(e).length > 0 && !e.subject?.code);
-  const context = [
+  const under = [
     root && !titled ? `<code title="${html(root)}">${html(midClip(root, 90))}</code>` : "",
-    shared ? html(shared) : "",
+    context ? contextHtml(context) : "",
     e.overloaded ? "Overloaded call: compared with one overload" : "",
     e.result.incomplete ? "Too large to analyse fully: some mismatches may be missing" : "",
   ].filter(Boolean).join(" · ");
@@ -1089,9 +1311,9 @@ function compareCard(group: PanelItem[], uid: () => string): string {
     starts: group.flatMap((g) => g.explained.ranges.map((r) => r.start)),
     title: summarize(e),
     where: whereHtml(many ? sites : undefined, e.fileName, index, e.line),
-    context,
+    context: under,
     body,
-    footer: detailsHtml(group.map((g) => ({ line: g.explained.line, native: g.explained.native })), e, signature),
+    footer: detailsHtml(group.map((g) => ({ line: g.explained.line, native: g.explained.native })), e, [...(signature ? [{ title: "Declared as", text: signature }] : []), ...fullTypes(issues)]),
   });
 }
 
@@ -1099,51 +1321,55 @@ const CSS = `
 :root{--bg:var(--vscode-panel-background,#1e1e1e);--fg:var(--vscode-foreground,#ccc);--code:var(--vscode-editor-foreground,#d4d4d4);--dim:var(--vscode-descriptionForeground,#8b8b8b);--line:var(--vscode-contrastBorder,var(--vscode-widget-border,var(--vscode-panel-border,#383838)));--hair:color-mix(in srgb,var(--line) 55%,transparent);--card:var(--vscode-editor-background,#1f1f1f);--link:var(--vscode-textLink-foreground,#4daafc);--err:var(--vscode-editorError-foreground,#f14c4c);--warn:var(--vscode-editorWarning-foreground,#cca700);--info:var(--vscode-editorInfo-foreground,#3794ff);--mono:var(--vscode-editor-font-family,Menlo,Consolas,monospace)}
 body{background:var(--bg);color:var(--fg);font:13px/1.5 var(--vscode-font-family,system-ui,sans-serif);margin:0;padding:6px 14px 12px}
 h2{font-size:11px;font-weight:400;color:var(--dim);margin:0 0 6px}
+[role=link]{cursor:pointer}
 button{background:none;border:0;padding:0;margin:0;font:inherit;letter-spacing:inherit;color:inherit;text-align:left;cursor:pointer}
-button:focus-visible,summary:focus-visible,.what:focus-visible{outline:1px solid var(--vscode-focusBorder,#007fd4);outline-offset:1px;border-radius:2px}
+button:focus-visible,[role=link]:focus-visible,summary:focus-visible,.what:focus-visible{outline:1px solid var(--vscode-focusBorder,#007fd4);outline-offset:1px;border-radius:2px}
 .what:focus{outline:none}.what:focus-visible{outline:1px solid var(--vscode-focusBorder,#007fd4)}
 summary{cursor:pointer;list-style:none}summary::-webkit-details-marker{display:none}
 ul.rows{list-style:none;margin:0;padding:0}
 code{font-family:var(--mono);font-size:12px;color:var(--code);background:none;padding:0;overflow-wrap:anywhere}
-.card{container-type:inline-size;border-top:1px solid var(--line);border-left:2px solid transparent;padding-bottom:2px;margin-bottom:6px;max-width:920px}
+.card{container-type:inline-size;border-top:1px solid var(--line);border-left:2px solid transparent;padding-bottom:4px;margin-bottom:14px;max-width:var(--w,920px)}
 .card.active{border-left-color:var(--vscode-focusBorder,#007fd4)}
 .card.flash{animation:flash 1.2s ease-out}@keyframes flash{from{background:color-mix(in srgb,var(--link) 22%,transparent)}}
 header{display:flex;gap:16px;align-items:baseline;padding:8px 12px 7px}
 .title{flex:1;min-width:0}
 .what{font-size:13px;font-weight:600;line-height:18px;margin:0;width:fit-content;max-width:100%;overflow-wrap:anywhere}
 .what code{font-size:12.5px;font-weight:600}
-.what .count{color:var(--dim);font-weight:400}.t-type,.type .t-type{color:var(--vscode-symbolIcon-interfaceForeground,var(--code))}
+.what .count{color:var(--dim);font-weight:400}.t-type,.type .t-type{color:var(--vscode-symbolIcon-interfaceForeground,var(--code))}.t-kw{color:var(--vscode-debugTokenExpression-type,var(--code))}
+.bad{background:color-mix(in srgb,var(--err) 14%,transparent);border-radius:2px;text-decoration:underline wavy var(--err);text-decoration-thickness:1px;text-underline-offset:3px;-webkit-box-decoration-break:clone;box-decoration-break:clone}
 .context{margin-top:1px;color:var(--dim);font-size:11px;line-height:16px;overflow-wrap:anywhere}.context code{font-size:11px;color:var(--dim)}
 .where{font-size:11px;line-height:18px;color:var(--dim);white-space:nowrap;text-align:right}.sites{white-space:normal}.jump,.site{color:var(--link)}
-.r{display:grid;grid-template-columns:16px minmax(0,min(28ch,30%)) minmax(0,min(30ch,32%)) minmax(0,1fr);column-gap:16px;align-items:start;padding:3px 12px;line-height:18px}.r button:not(.toggle){vertical-align:top;line-height:inherit}
-.r.prop{grid-template-columns:16px minmax(0,28ch) minmax(0,1fr)}
+.r{display:grid;grid-template-columns:16px minmax(0,var(--n,28fr)) minmax(0,var(--a,30fr)) minmax(0,var(--e,34fr));column-gap:16px;align-items:start;padding:3px 12px;line-height:18px}
+.r.prop{grid-template-columns:16px minmax(0,var(--n,28fr)) minmax(0,var(--rest,64fr))}
 .lone{padding:1px 12px 3px}
-.item,.fold{border-top:1px solid var(--hair)}.fold>.item{border-top:0}.rows>li:first-child,.rows>li:first-child>.group>.gh{border-top:0}
+.item,.fold{border-top:1px solid var(--hair)}.fold>.item{border-top:0}.grid>.rows>li:first-child,.grid>.rows>li:first-child>.group>.gh{border-top:0}
 .item:hover{background:color-mix(in srgb,var(--vscode-list-hoverBackground,#2a2d2e) 55%,transparent)}
 .th{color:var(--dim);line-height:16px;padding-top:3px;padding-bottom:2px;border-bottom:1px solid var(--hair)}.th>span{font-size:11px}
 .k{align-self:start;display:flex;align-items:center;height:18px;color:var(--err)}
 .k-missing .k{color:var(--info)}.k-maybe-undefined .k,.k-unknown-prop .k,.k-rename .k{color:var(--warn)}
 .absent{color:var(--fg)}.note .type code{font-size:11px;color:var(--dim)}
 .sr,.lbl{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-.name{font-family:var(--mono);font-size:12px;color:var(--code);min-width:0;overflow-wrap:anywhere}.name b{font-weight:600}
+.name{font-family:var(--mono);font-size:12px;color:var(--code);min-width:0;overflow-wrap:anywhere}.name b{font-weight:600}.nw,.t-str,.bad{display:inline-block;max-width:100%;vertical-align:top}.bad .t-str,.nw .t-str{display:inline}
 .now,.exp,.found{min-width:0;overflow-wrap:anywhere;font-size:12px}
-.type code{text-decoration:underline dotted color-mix(in srgb,var(--fg) 45%,transparent);text-underline-offset:3px}.type:hover code{color:var(--link);text-decoration-style:solid}
-.pre,.dim,.note,.rl{color:var(--dim)}.note{display:block;font-size:11px;line-height:16px}.rl{font-size:11px;margin-left:8px}
+.type:hover code{color:var(--link)}
+.pre,.dim,.note,.rl{color:var(--dim)}.note{display:block;font-size:11px;line-height:16px}.rl{font-size:11px;margin-left:8px;white-space:nowrap}
 .alt{display:block}
-.gh{display:flex;gap:8px;align-items:center;padding:5px 12px 2px;border-top:1px solid var(--hair);font-family:var(--mono);font-size:12px}
+.gh{display:flex;gap:8px;align-items:center;padding:3px 12px;line-height:18px;border-top:1px solid var(--hair);font-family:var(--mono);font-size:12px}
 .gh::before{content:"";width:5px;height:5px;margin:0 5px 0 4px;border:solid var(--dim);border-width:0 1px 1px 0;transform:rotate(-45deg);flex:none}
 .group[open]>.gh::before{transform:rotate(45deg)}
-.group .item,.group .fold{border-top:0}.group .item{padding-top:2px;padding-bottom:2px}.group .name{padding-left:14px}
+.gh .name b{font-weight:400}.gh{background:color-mix(in srgb,var(--fg) 4%,transparent)}
+.group .rows{position:relative}.group .rows::before{content:"";position:absolute;left:5px;top:0;bottom:0;width:1px;background:var(--line)}
+.group .item .name,.group .fold .name{padding-left:14px}
 .chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:3px}
 .chip{display:inline-block;border:1px solid var(--vscode-contrastBorder,transparent);background:color-mix(in srgb,var(--fg) 8%,transparent);border-radius:3px;padding:0 5px;line-height:17px;font-size:11px}
 .toggle{display:block;color:var(--link);font-size:11px;line-height:16px}.toggle::after{content:" ▸"}.fold.open .toggle::after{content:" ▾"}
 .all{padding:2px 12px 8px 44px}
-.goto:hover,.jump:hover,.toggle:hover{text-decoration:underline;text-underline-offset:2px}.goto:hover code,.goto:hover b{color:var(--link)}
+.goto:hover,.jump:hover,.toggle:hover{text-decoration:underline;text-underline-offset:2px}.goto:hover .t-type,.goto:hover .t-kw,.goto:hover .t-str{color:var(--link)}.goto:hover code,.goto:hover b{color:var(--link)}
 .t-str{color:var(--vscode-debugTokenExpression-string,#ce9178)}.t-num{color:var(--vscode-debugTokenExpression-number,#b5cea8)}.t-bool{color:var(--vscode-debugTokenExpression-boolean,#4e94ce)}.t-nil{color:var(--warn)}
 .alt.similar-name,.alt.typescript{color:var(--dim)}.alt .goto code{color:var(--link)}
 .has{padding:2px 12px}.has summary{color:var(--dim);font-size:11px}.has summary::before{content:"▸ "}.has[open] summary::before{content:"▾ "}
 .has ul{list-style:none;margin:4px 0 2px;padding:0;columns:260px;column-gap:18px}.has li{break-inside:avoid;overflow-wrap:anywhere}
-footer{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:baseline;padding:2px 12px 4px;color:var(--dim);font-size:11px}.acts{display:flex;gap:12px;margin:4px 0}footer .said{margin-top:6px}footer pre{max-height:240px;overflow:auto}.act:hover{color:var(--fg);text-decoration:underline}
+footer{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:baseline;padding:2px 12px 4px;color:var(--dim);font-size:11px}.acts{display:flex;gap:12px;margin:4px 0}footer .part{margin-top:6px}footer pre{max-height:240px;overflow:auto}.act:hover{color:var(--fg);text-decoration:underline}
 footer details[open]{flex-basis:100%}footer summary:hover{color:var(--fg)}footer summary::before{content:"▸ "}footer [open] summary::before{content:"▾ "}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--dim);margin:4px 0 0;font-family:var(--mono);font-size:11px}
 .empty{color:var(--dim);padding:16px 4px}
@@ -1152,7 +1378,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--dim);margin:4px 0 0;
 body.stale .stale-note{display:block}body.stale .card{opacity:.45;pointer-events:none}
 body.vscode-high-contrast .item,body.vscode-high-contrast-light .item{border-top-color:var(--line)}
 @container (max-width:560px){
-  .th{display:none}
+  .th{display:none}.t-str,.bad{display:inline}
   .r,.r.prop{grid-template-columns:16px minmax(0,1fr)}
   .r .k{grid-column:1;grid-row:1}.name{grid-column:2}
   .now,.exp,.found{grid-column:2}
@@ -1184,9 +1410,12 @@ export function panelHtml(items: PanelItem[], fileLabel: string, note = "No type
   let ids = 0;
   const uid = () => `m${ids++}`;
   const cards = groups.map((g) => (g[0]!.explained.object ? propertyCard(g[0]!) : compareCard(g, uid))).join("\n");
+  const w = columnWidths(items);
   const empty = `<p class="empty">${html(note)} <b>${html(fileLabel)}</b></p><p><button type="button" class="example">Try an example</button></p>`;
   return `<style>${CSS}</style>
 <div class="stale-note" role="status">Re-checking…</div>
 <h2>${html(fileLabel)}</h2>
-${items.length ? cards : empty}`;
+${items.length ? `<div class="cards" style="--n:${w.name}fr;--a:${w.actual}fr;--e:${w.expected}fr;--rest:${w.actual + w.expected}fr;--w:${Math.round((w.name + w.actual + w.expected) * CHAR + 100)}px">
+${cards}
+</div>` : empty}`;
 }

@@ -60,9 +60,9 @@ describe("known answers", () => {
     );
   });
 
-  it("union: explains against the closest member", () => {
+  it("union: explains against the member its tag names", () => {
     expect(keys(results.union![0]!)).toEqual(["color|missing", "side|wrong-type"].sort());
-    expect(results.union![0]!.result.issues[0]!.note).toMatch(/closest match \(1 of 2\)/);
+    expect(results.union![0]!.result.issues[0]!.when).toEqual([{ at: "", prop: "kind", values: ['"square"'] }]);
   });
 
   it("callback: reports param and return mismatches", () => {
@@ -90,7 +90,7 @@ describe("known answers", () => {
   it("excess properties are named, with a did-you-mean", () => {
     const issue = results.typo![0]!.result.issues[0]!;
     expect(issue).toMatchObject({ path: "colour", kind: "unknown-prop" });
-    expect(issue.note).toBe('did you mean "color"?');
+    expect(issue.hint).toEqual({ name: "color", fits: true });
   });
 
   it("assignable code produces no explanation", () => {
@@ -123,7 +123,7 @@ describe("real @types/react", () => {
     expect(keys(e)).toEqual(
       ["type|wrong-type", "onClick|wrong-type", "style.width|wrong-type", "style.colour|unknown-prop", "disabled|wrong-type"].sort(),
     );
-    expect(e.result.issues.find((i) => i.path === "style.colour")!.note).toBe('did you mean "color"?');
+    expect(e.result.issues.find((i) => i.path === "style.colour")!.hint).toEqual({ name: "color", fits: true });
   });
 });
 
@@ -142,6 +142,6 @@ describe("jsx", () => {
     expect(flat).toContain("variant|wrong-type");
   });
   it("prints a readable report", () => {
-    expect(found.map(formatReport).join("\n")).toContain("difference");
+    expect(found.map(formatReport).join("\n")).toContain("5 mismatches");
   });
 });

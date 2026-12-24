@@ -1,5 +1,10 @@
 import ts from "typescript";
+import { typeNames, type TypeNames } from "./names.ts";
+import { join } from "./path.ts";
 import { soleLocation } from "./property.ts";
+import { tellsApart, type When } from "./when.ts";
+
+export { join };
 
 export type IssueKind = "missing" | "wrong-type" | "maybe-undefined" | "unknown-prop" | "rename" | "no-property";
 
@@ -14,8 +19,6 @@ export interface Loc {
 /** One constituent of a union, as it appears in a grouped row. */
 export interface UnionMember {
   label: string;
-  /** `status: "ok"`, when one property alone tells the members apart and the label is a whole object. */
-  short?: string;
   /** Where this member (or its offending property) is declared, when it has a place of its own. */
   loc?: Loc;
 }
@@ -33,6 +36,22 @@ export interface UnionGroup {
   members: UnionMember[];
   /** The one property of the required object whose type is this very union: the value belongs in there. */
   fits?: string;
+}
+
+/** One constituent of the value's type, in the order the type is written, and whether the checker rejects it. */
+export interface TypeMember {
+  text: string;
+  /** Rejected, and this row is about that. */
+  fails: boolean;
+  /** Rejected for a reason another row is about. */
+  wrong?: boolean;
+}
+
+/** A property on the way to a finding: where the reader's code and the other side declare it. */
+export interface Stop {
+  path: string;
+  mine?: Loc;
+  theirs?: Loc;
 }
 
 /** A property that exists (or might be meant) where the code asked for one that does not. */
@@ -60,25 +79,38 @@ export interface Issue {
   subject?: string;
   expected: string;
   actual?: string;
-  /** Extra context, e.g. which union member the value was matched against. */
+  /** The value's type member by member, when it is a union. */
+  members?: TypeMember[];
+  /** What the finding holds for: the variants a verified test tells apart from the others. */
+  when?: When;
+  /** The variant the value was compared with, when nothing but likeness chose it. */
+  closest?: string;
+  /** A property the unexpected one resembles, and whether the value would be accepted there. */
+  hint?: { name: string; fits: boolean };
+  /** How many elements of a list have this same problem. */
+  elements?: { count: number; of: number };
+  /** Required properties the value lacks, when there are too many for a row each. */
+  lacking?: string[];
+  /** Anything else worth knowing, in words. */
   note?: string;
   /** Where the expected property is declared (in the target type). */
   target?: Loc;
   /** Where the offending property is declared (usually in the user's object literal or source type). */
   source?: Loc;
-  /** The top-level property this problem sits under (for jumping from a group heading). */
+  /** The top-level property this problem sits under. */
   parent?: { source?: Loc; target?: Loc };
+  /** Every property on the way here, outermost first (for jumping from a group heading). */
+  trail?: Stop[];
+  /** The type names in `actual` and `expected`, resolved. */
+  names?: { actual?: TypeNames; expected?: TypeNames };
+  /** Only while comparing: the types `names` is read from. */
+  types?: { actual?: readonly ts.Type[]; expected?: readonly ts.Type[] };
   /** The members that are themselves the mismatched value. */
   union?: UnionGroup;
   /** The members that each contain this same problem somewhere inside (`id` wrong in two of three shapes). */
   within?: UnionGroup;
-  /**
-   * Which variants of the value's union this was found in, when that is all that sets the row apart from another one about
-   * the same property. `at` is where the union is; rows are only comparable when it is the same.
-   */
-  variant?: { at: string; size: number; labels: string[] };
   /** `missing` only: properties on the value whose names resemble this one but whose types do not fit. Not a claim that they are related. */
-  lookalikes?: string[];
+  lookalikes?: { name: string; loc?: Loc }[];
   /** The unabbreviated types, so two different ones that both shorten to `{…}` are never grouped. */
   full?: { expected: string; actual: string };
   /** `no-property` only: every place in the file that asks for this property. */
@@ -89,8 +121,8 @@ export interface Issue {
   onMembers?: {
     has: string[];
     lacks: string[];
-    /** `ok === true`: a condition that is true for exactly the members that have the property. Absent when there is none. */
-    when?: string;
+    /** A condition that is true for exactly the members that have the property. Absent when there is none. */
+    when?: When;
   };
 }
 
@@ -118,9 +150,7 @@ const MAX_WORK = 30000;
 /** Past this many missing properties between two named interfaces/classes, report one wrong-type instead of a list. */
 const NAMED_COLLAPSE_AT = 8;
 const MAX_ISSUES = 60;
-const MAX_MEMBER_NOTE = 48;
 
-const PLAIN_ID = /^[A-Za-z_$][\w$]*$/;
 /** Symbol-keyed members carry an internal name like `__@sym@208`; show them the way they are written in the code. */
 function symbolLabel(sym: ts.Symbol): string | undefined {
   if (!sym.name.startsWith("__@")) return undefined;
@@ -129,9 +159,6 @@ function symbolLabel(sym: ts.Symbol): string | undefined {
   const m = /^__@(\w+)@\d+$/.exec(sym.name);
   return m ? `[Symbol.${m[1]}]` : undefined;
 }
-export const join = (path: string, name: string) =>
-  PLAIN_ID.test(name) ? (path ? `${path}.${name}` : name) : `${path}[${JSON.stringify(name)}]`;
-
 /**
  * Walks a source type against a target type using the real TypeScript checker and
  * reports the *leaf* reasons the source is not assignable, instead of TypeScript's
@@ -149,6 +176,7 @@ export class TypeDiffer {
   /** The source/target property currently being compared, so issues can point at their declarations. */
   private cur: { s?: ts.Symbol; t?: ts.Symbol } = {};
   private top: { s?: ts.Symbol; t?: ts.Symbol } = {};
+  private trail: Stop[] = [];
   /** While one member of a union target is compared: the members TypeScript would look for the value's own properties in. */
   private variants?: { source: ts.Type; types: ts.Type[] };
   /** The expression that produced the source value being compared, when it was written in code (so array literals can report element indexes). */
@@ -163,7 +191,7 @@ export class TypeDiffer {
     const differ = new TypeDiffer(program.getTypeChecker(), program);
     differ.node = rootNode && ts.isExpression(rootNode) ? differ.written(rootNode) : undefined;
     differ.diff(source, target, rootPath, 0);
-    return { issues: finish(differ.issues), matched: differ.matched, truncated: differ.truncated, incomplete: differ.truncated || differ.depthLimited };
+    return { issues: finish(differ.issues, differ), matched: differ.matched, truncated: differ.truncated, incomplete: differ.truncated || differ.depthLimited };
   }
 
   /** Diffs several (source, target) pairs, each under its own root path, into one report. */
@@ -177,14 +205,16 @@ export class TypeDiffer {
       // Lets the issues from this pair point at where the value was written (e.g. the JSX attribute).
       differ.cur = { s: p.sourceSym, t: p.targetSym };
       differ.top = differ.cur;
+      differ.trail = differ.via(p.path, p.sourceSym, p.targetSym);
       differ.node = p.node ? differ.written(p.node) : undefined;
       differ.diff(p.source, p.target, p.path, 0);
       differ.node = undefined;
       differ.cur = {};
       differ.top = {};
+      differ.trail = [];
     }
     for (const issue of extra(differ)) differ.push(issue);
-    return { issues: finish(differ.issues), matched: differ.matched, truncated: differ.truncated, incomplete: differ.truncated || differ.depthLimited };
+    return { issues: finish(differ.issues, differ), matched: differ.matched, truncated: differ.truncated, incomplete: differ.truncated || differ.depthLimited };
   }
 
   // ---------------------------------------------------------------- helpers
@@ -373,13 +403,13 @@ export class TypeDiffer {
     const outer = this.node;
     // Problems are grouped as they appear, so a list of hundreds of bad rows never reaches the issue cap one by one.
     const groups = new Map<string, Issue[]>();
-    const generic = (p: string) => `${path}[]${p.slice(p.indexOf("]", path.length) + 1)}`;
+    const generic = (p: string) => (p.startsWith(`${path}[`) ? `${path}[]${p.slice(p.indexOf("]", path.length) + 1)}` : p);
     lit.elements.forEach((el, i) => {
       const start = this.issues.length;
       this.node = this.written(el);
       this.diff(this.checker.getTypeAtLocation(el), targetElement, `${path}[${i}]`, depth + 1);
       for (const issue of this.issues.splice(start)) {
-        const key = [generic(issue.path), issue.kind, issue.expected, issue.actual, issue.note, ...memberLabels(issue)].join("\u0000");
+        const key = [generic(issue.path), issue.kind, issue.expected, issue.actual, contextKey(rerouted(issue, generic)), ...memberLabels(issue)].join("\u0000");
         groups.set(key, [...(groups.get(key) ?? []), issue]);
       }
     });
@@ -391,7 +421,7 @@ export class TypeDiffer {
     // The same problem in many elements (every row of a list lacks `id`) is one finding, not hundreds.
     for (const list of groups.values()) {
       if (list.length <= 3) for (const i of list) this.push(i);
-      else this.push({ ...list[0]!, path: generic(list[0]!.path), note: [list[0]!.note, `in ${list.length} of ${lit.elements.length} elements`].filter(Boolean).join(" · ") });
+      else this.push({ ...rerouted(list[0]!, generic), elements: { count: list.length, of: lit.elements.length } });
     }
     return true;
   }
@@ -411,20 +441,31 @@ export class TypeDiffer {
     return text.length > 100 ? `${text.slice(0, 99)}…` : text;
   }
 
-  /** `status: "ok"` for each member, when a single property with a distinct literal value tells them all apart. */
-  private discriminants(types: readonly ts.Type[]): Map<ts.Type, string> | undefined {
-    const checker = this.checker;
-    if (types.length < 2 || !types.every((t) => this.isObjectLike(t))) return undefined;
-    const unit = ts.TypeFlags.StringLiteral | ts.TypeFlags.NumberLiteral | ts.TypeFlags.BooleanLiteral;
-    for (const p of checker.getPropertiesOfType(types[0]!)) {
-      const values = types.map((t) => {
-        const sym = checker.getPropertyOfType(t, p.name);
-        const value = sym && !(sym.flags & ts.SymbolFlags.Optional) ? checker.getTypeOfSymbol(sym) : undefined;
-        return value && value.flags & unit ? checker.typeToString(value) : undefined;
-      });
-      if (values.every((v) => v !== undefined) && new Set(values).size === values.length) return new Map(types.map((t, i) => [t, `${p.name}: ${values[i]}`]));
+  /** The union member by member, the way TypeScript writes it: `boolean` whole, null and undefined last. `about` are the members a row is for. */
+  private membersOf(source: ts.UnionType, target: ts.Type, about?: ReadonlySet<ts.Type>): TypeMember[] {
+    const nullish = (m: ts.Type) => !!(m.flags & (ts.TypeFlags.Undefined | ts.TypeFlags.Null | ts.TypeFlags.Void));
+    const text = (m: ts.Type) => {
+      const short = this.short(m);
+      const said = short === "{…}" ? this.checker.typeToString(m, undefined, ts.TypeFormatFlags.NoTruncation) : short;
+      return m.getCallSignatures().length && said.includes("=>") ? `(${said})` : said;
+    };
+    const rest = this.checker.getNonNullableType(source);
+    const absent = source.types.filter(nullish);
+    const out: TypeMember[] = [];
+    // `Status | undefined`: a name stands for all of its members, and is wrong only when every one of them is.
+    if (absent.length && rest.aliasSymbol) out.push({ text: this.short(rest), fails: false, wrong: (rest.isUnion() ? rest.types : [rest]).every((m) => !this.ok(m, target)) });
+    else {
+      const halves = source.types.filter((m) => m.flags & ts.TypeFlags.BooleanLiteral);
+      const whole = halves.length === 2 && this.ok(halves[0]!, target) === this.ok(halves[1]!, target);
+      for (const m of source.types) {
+        if (nullish(m) || (whole && m === halves[1])) continue;
+        const bad = !this.ok(m, target);
+        const here = !!about?.has(m);
+        out.push({ text: whole && m === halves[0] ? "boolean" : text(m), fails: here, ...(bad && !here ? { wrong: true } : {}) });
+      }
     }
-    return undefined;
+    for (const m of [...absent].reverse()) out.push({ text: this.short(m), fails: !this.ok(m, target) });
+    return out;
   }
 
   private declaredAt(sym: ts.Symbol | undefined): Loc | undefined {
@@ -437,41 +478,35 @@ export class TypeDiffer {
    * A hundred string literals that all miss the same object type are one finding with a hundred names, not a hundred
    * rows. Anything that differs (path, kind, value, expected type or its declaration) stays a row of its own.
    */
-  private diffUnionSource(source: ts.UnionType, target: ts.Type, path: string, depth: number, note?: string) {
+  private diffUnionSource(source: ts.UnionType, target: ts.Type, path: string, depth: number) {
     // `boolean` is `true | false` underneath; say it once instead of one row per half.
     const halves = source.types.filter((m) => m.flags & ts.TypeFlags.BooleanLiteral);
     const mergeBoolean = halves.length === 2 && halves.every((m) => !this.ok(m, target));
     const size = source.types.length - (mergeBoolean ? 1 : 0);
     const groups = new Map<string, { issue: Issue; self: boolean; types: Set<ts.Type>; members: UnionMember[] }>();
     let booleanDone = false;
-    const told = this.discriminants(source.types);
     for (const member of source.types) {
       const start = this.issues.length;
       const isHalf = mergeBoolean && (member.flags & ts.TypeFlags.BooleanLiteral) !== 0;
       let label: string;
-      let memberNote: string;
       if (isHalf) {
         if (booleanDone) continue;
         booleanDone = true;
         label = "boolean";
-        memberNote = "when boolean";
-        this.report({ path, kind: "wrong-type", expected: this.short(target), actual: "boolean", full: { expected: this.fullTypes(member, target).expected, actual: "boolean" }, note: size > 1 ? memberNote : note });
+        this.report({ path, kind: "wrong-type", expected: this.short(target), actual: "boolean", full: { expected: this.fullTypes(member, target).expected, actual: "boolean" }, types: { expected: [target] } });
       } else if (this.ok(member, target)) {
         this.matched++;
         continue;
       } else {
         label = this.unionLabel(member);
-        memberNote = `when ${told?.get(member) ?? this.short(member)}`;
-        this.diff(member, target, path, depth + 1, memberNote);
+        this.diff(member, target, path, depth + 1);
       }
       // Taken off the list member by member, so a large union never runs into the issue cap before it is grouped.
       for (const issue of this.issues.splice(start)) {
         const self = issue.path === path && issue.kind === "wrong-type";
-        const shared = issue.note === memberNote ? undefined : issue.note;
-        const key = [issue.path, issue.kind, issue.full?.expected ?? issue.expected, shared, issue.target?.file, issue.target?.start, self ? "" : (issue.full?.actual ?? issue.actual), ...memberLabels(issue)].join("\u0000");
+        const key = [issue.path, issue.kind, issue.full?.expected ?? issue.expected, contextKey(issue), issue.target?.file, issue.target?.start, self ? "" : (issue.full?.actual ?? issue.actual), ...memberLabels(issue)].join("\u0000");
         const loc = (self ? undefined : issue.source) ?? this.declaredAt(member.aliasSymbol ?? member.symbol);
-        const short = told?.get(member);
-        const entry: UnionMember = { label, ...(short ? { short } : {}), ...(loc ? { loc } : {}) };
+        const entry: UnionMember = { label, ...(loc ? { loc } : {}) };
         const group = groups.get(key);
         if (!group) groups.set(key, { issue, self, types: new Set([member]), members: [entry] });
         else if (!group.types.has(member)) {
@@ -483,30 +518,25 @@ export class TypeDiffer {
     const named = source.aliasSymbol ?? source.symbol;
     const name = named && !named.name.startsWith("__") && named.name !== "boolean" ? named.name : undefined;
     const decl = name ? this.declaredAt(named) : undefined;
-    for (const { issue: found, self, members } of groups.values()) {
-      // Found inside a union within a variant: which variants it applies to takes more than one list to say.
-      const { variant: inner, ...rest } = found;
-      const plain = !self && size > 1 && !inner && !found.within && (!found.note || found.note.startsWith("when "));
-      const issue: Issue = plain ? { ...rest, variant: { at: path, size, labels: members.map((m) => m.short ?? m.label) } } : rest;
-      // One failing member of a larger union is still a union that partly fails: "actual" has to stay the whole type.
-      if (members.length === 1 && !(self && size > 1)) {
-        // A problem inside one member only: say which one, or the path reads as if it applied to all of them.
-        // Only a short name is worth repeating on every row.
-        const only = members[0]!.short ?? members[0]!.label;
-        this.push(self || issue.note || size < 2 || only.length > MAX_MEMBER_NOTE ? issue : { ...issue, note: `when ${only}` });
+    for (const { issue, self, types, members } of groups.values()) {
+      if (size < 2) {
+        this.push(issue);
         continue;
       }
-      const shared = issue.note?.startsWith("when ") ? undefined : issue.note;
       const type = this.checker.typeToString(source, undefined, ts.TypeFormatFlags.NoTruncation);
       const fits = self && name ? this.belongsIn(source, target) : undefined;
       const group: UnionGroup = { ...(name ? { name } : {}), ...(decl ? { decl } : {}), type, size, members, ...(fits ? { fits } : {}) };
+      if (self) {
+        // The value itself is the whole set of failing members; there is no single declaration to jump to.
+        // One failing member of a larger union is still a union that partly fails: "actual" has to stay the whole type.
+        this.push({ ...issue, actual: members.map((m) => m.label).join(" | "), union: group, members: this.membersOf(source, target, types), types: { ...issue.types, actual: [source, ...source.types] } });
+        continue;
+      }
+      // A problem inside some members only: say which, or the path reads as if it applied to all of them.
+      const others = source.types.filter((m) => !types.has(m));
+      const when = tellsApart(this.checker, [...types], others, path);
       // A problem deeper in may already carry its own group of values: that one stays, this one goes beside it.
-      const grouped: Issue = self ? { ...issue, union: group } : { ...issue, within: group };
-      if (shared) grouped.note = shared;
-      else delete grouped.note;
-      // The value itself is the whole set of failing members; there is no single declaration to jump to.
-      if (self) grouped.actual = members.map((m) => m.label).join(" | ");
-      this.push(grouped);
+      this.push({ ...issue, within: group, ...(when || issue.when ? { when: bothHold(when, issue.when) } : {}) });
     }
   }
 
@@ -536,10 +566,23 @@ export class TypeDiffer {
       if (target) issue = { ...issue, target };
       if (source) issue = { ...issue, source };
     }
+    if (this.trail.length && !issue.trail) issue = { ...issue, trail: this.trail };
     this.issues.push(issue);
   }
 
-  private leaf(source: ts.Type, target: ts.Type, path: string, note?: string) {
+  /** The way to `path`, with one more property on it. */
+  private via(path: string, s: ts.Symbol | undefined, t: ts.Symbol | undefined): Stop[] {
+    const [mine, theirs] = this.inputs % 2 ? [locOf(t), locOf(s)] : [locOf(s), locOf(t)];
+    return [...this.trail, { path, ...(mine ? { mine } : {}), ...(theirs ? { theirs } : {}) }];
+  }
+
+  /** The names in the types of a finding. Looked up once it is certain to be reported. */
+  named({ types, ...issue }: Issue): Issue {
+    const [actual, expected] = [types?.actual, types?.expected].map((t) => t && typeNames(this.checker, this.program, t));
+    return actual || expected ? { ...issue, names: { ...(actual ? { actual } : {}), ...(expected ? { expected } : {}) } } : issue;
+  }
+
+  private leaf(source: ts.Type, target: ts.Type, path: string) {
     const lit = this.writtenLiteral(source);
     // The value written in the code is a literal the type does not mention (`role: "admin"` inside a plain object is typed `string`).
     // Fits the target: the object widened it, which TypeScript never says. Does not fit: show what was really written.
@@ -552,7 +595,8 @@ export class TypeDiffer {
       expected: this.expectedText(target),
       actual: lit && !fits ? this.short(lit) : this.short(source),
       full: this.fullTypes(source, target),
-      note: note ?? (fits ? `${this.short(lit)} was widened to ${this.short(source)}; use \`as const\` or annotate the object` : bound ? `${this.short(source)} extends ${this.short(bound)}` : undefined),
+      types: { actual: [source], expected: [target] },
+      note: fits ? `${this.short(lit)} was widened to ${this.short(source)}; use \`as const\` or annotate the object` : bound ? `${this.short(source)} extends ${this.short(bound)}` : undefined,
     });
   }
 
@@ -580,7 +624,7 @@ export class TypeDiffer {
 
   // ------------------------------------------------------------------ walk
 
-  diff(source: ts.Type, target: ts.Type, path: string, depth: number, note?: string): void {
+  diff(source: ts.Type, target: ts.Type, path: string, depth: number): void {
     if (this.truncated) return;
     if (++this.work > MAX_WORK) {
       this.depthLimited = true;
@@ -597,13 +641,13 @@ export class TypeDiffer {
     if (!seen) this.inProgress.set(source, (seen = new Set()));
     seen.add(target);
     try {
-      this.diffInner(source, target, path, depth, note);
+      this.diffInner(source, target, path, depth);
     } finally {
       seen.delete(target);
     }
   }
 
-  private diffInner(source: ts.Type, target: ts.Type, path: string, depth: number, note?: string) {
+  private diffInner(source: ts.Type, target: ts.Type, path: string, depth: number) {
     const before = this.issues.length;
 
     // 1. `T | undefined` going into `T`: report the nullability, then keep checking the rest.
@@ -618,7 +662,8 @@ export class TypeDiffer {
           expected: this.short(target),
           actual: this.short(source),
           full: this.fullTypes(source, target),
-          note,
+          members: this.membersOf(source, target),
+          types: { actual: [source, ...source.types], expected: [target] },
         });
         source = this.checker.getNonNullableType(source);
         if (this.ok(source, target)) return;
@@ -627,13 +672,13 @@ export class TypeDiffer {
 
     if (depth >= MAX_DEPTH) {
       this.depthLimited = true;
-      return this.leaf(source, target, path, note);
+      return this.leaf(source, target, path);
     }
 
     // 2. A union going in: every member has to fit; report the ones that do not.
     if (source.isUnion()) {
-      this.diffUnionSource(source, target, path, depth, note);
-      if (this.issues.length === before) this.leaf(source, target, path, note);
+      this.diffUnionSource(source, target, path, depth);
+      if (this.issues.length === before) this.leaf(source, target, path);
       return;
     }
 
@@ -645,7 +690,7 @@ export class TypeDiffer {
         const plain = candidates.filter((m) => !m.getCallSignatures().length);
         if (plain.length) candidates = plain;
       }
-      if (!this.isObjectLike(source) || candidates.length === 0) return this.leaf(source, target, path, note);
+      if (!this.isObjectLike(source) || candidates.length === 0) return this.leaf(source, target, path);
       let best: { member: ts.Type; sub: TypeDiffer; rank: number[] } | undefined;
       const sourceNames = new Set(this.checker.getPropertiesOfType(source).map((p) => p.name));
       const types = this.narrowedByTags(source, target);
@@ -654,6 +699,7 @@ export class TypeDiffer {
         sub.inputs = this.inputs;
         sub.cur = this.cur;
         sub.top = this.top;
+        sub.trail = this.trail;
         sub.node = this.node;
         sub.variants = { source, types: types.includes(member) ? types : [member] };
         sub.diff(source, member, path, depth + 1);
@@ -668,11 +714,12 @@ export class TypeDiffer {
         const better = !best || rank.some((v, i) => (v !== best!.rank[i] ? v < best!.rank[i]! : false) && rank.slice(0, i).every((u, j) => u === best!.rank[j]));
         if (better) best = { member, sub, rank };
       }
-      if (!best || best.sub.issues.length === 0) return this.leaf(source, target, path, note);
+      if (!best || best.sub.issues.length === 0) return this.leaf(source, target, path);
       // Named by its own tag, or only the nearest guess: the reader has to be able to tell which.
-      const tag = candidates.length > 1 && types.length === 1 && types[0] === best.member ? this.tagLabel(source, best.member, candidates) : undefined;
-      const label = tag ? `matching variant: ${tag}` : candidates.length > 1 ? `closest match (1 of ${candidates.length}): ${this.memberLabel(best.member)}` : undefined;
-      for (const issue of best.sub.issues) this.push({ ...issue, note: issue.note ?? label });
+      const tag = candidates.length > 1 && types.length === 1 && types[0] === best.member ? this.tagOf(source, best.member, candidates, path) : undefined;
+      const closest = !tag && candidates.length > 1 ? this.memberLabel(best.member) : undefined;
+      // What a variant further in was chosen by says more about the row than this does.
+      for (const issue of best.sub.issues) this.push(issue.when || issue.closest ? issue : { ...issue, ...(tag ? { when: tag } : {}), ...(closest ? { closest } : {}) });
       this.matched += best.sub.matched;
       return;
     }
@@ -683,7 +730,7 @@ export class TypeDiffer {
     const targetElement = this.arrayElement(target);
     // Tuples: compare element by element. Walking the array's methods instead buries the real problem under dozens of rows.
     if (this.isTuple(target)) {
-      if (!this.isTuple(source)) return this.leaf(source, target, path, note);
+      if (!this.isTuple(source)) return this.leaf(source, target, path);
       const tElems = this.checker.getTypeArguments(target as ts.TypeReference);
       const sElems = this.checker.getTypeArguments(source as ts.TypeReference);
       const flags = ((target as ts.TypeReference).target as ts.TupleType).elementFlags;
@@ -692,26 +739,26 @@ export class TypeDiffer {
         if (flags[i]! & (ts.ElementFlags.Rest | ts.ElementFlags.Variadic)) return;
         const se = sElems[i];
         if (!se) {
-          if (!(flags[i]! & ts.ElementFlags.Optional)) this.report({ path: `${path}[${i}]`, kind: "missing", expected: this.short(te) });
+          if (!(flags[i]! & ts.ElementFlags.Optional)) this.report({ path: `${path}[${i}]`, kind: "missing", expected: this.short(te), types: { expected: [te] } });
           return;
         }
         this.diff(se, te, `${path}[${i}]`, depth + 1);
       });
       if (!hasRest && sElems.length > tElems.length) {
-        this.report({ path: `${path}[${tElems.length}]`, kind: "unknown-prop", expected: this.short(target), note: `extra element, expected ${tElems.length}` });
+        this.report({ path: `${path}[${tElems.length}]`, kind: "unknown-prop", expected: this.short(target), types: { expected: [target] }, note: `extra item: the tuple takes ${tElems.length}` });
       }
-      if (this.issues.length === before) this.leaf(source, target, path, note);
+      if (this.issues.length === before) this.leaf(source, target, path);
       return;
     }
     if (this.isTuple(source) && targetElement) {
       this.checker.getTypeArguments(source as ts.TypeReference).forEach((se, i) => this.diff(se, targetElement, `${path}[${i}]`, depth + 1));
-      if (this.issues.length === before) this.leaf(source, target, path, note);
+      if (this.issues.length === before) this.leaf(source, target, path);
       return;
     }
     if (sourceElement && targetElement) {
       if (this.diffArrayLiteral(path, targetElement, depth)) return;
       this.diff(sourceElement, targetElement, `${path}[]`, depth + 1);
-      if (this.issues.length === before) this.leaf(source, target, path, note);
+      if (this.issues.length === before) this.leaf(source, target, path);
       return;
     }
     const args = this.genericArguments(source, target) ?? this.baseArguments(source, target);
@@ -721,29 +768,36 @@ export class TypeDiffer {
         this.diff(s, t, label === "" ? path : label?.startsWith("[") ? `${path}${label}` : `${path}<${label ?? i}>`, depth + 1);
       });
       if (this.issues.length > before) return;
-      if (args.isReference) return this.leaf(source, target, path, note);
+      if (args.isReference) return this.leaf(source, target, path);
       // an alias whose arguments all fit but whose shapes do not: fall through to the structural walk
     }
 
     // 5. Object shapes: compare property by property.
     if (this.isObjectLike(source) && this.isObjectLike(target) && !this.isFromDefaultLib(target)) {
       this.diffObjects(source, target, path, depth);
-      if (this.issues.length === before && !this.reportUnknownProps(source, target, path)) this.leaf(source, target, path, note);
+      if (this.issues.length === before && !this.reportUnknownProps(source, target, path)) this.leaf(source, target, path);
       return;
     }
 
-    return this.leaf(source, target, path, note);
+    return this.leaf(source, target, path);
   }
 
-  /** `type "user/login"`: the literal of the value that this member takes and another one does not. */
-  private tagLabel(source: ts.Type, member: ts.Type, candidates: ts.Type[]): string | undefined {
-    const takes = (t: ts.Type, name: string, value: ts.Type) => {
-      const p = this.checker.getPropertyOfType(t, name);
-      return p && this.ok(value, this.checker.getTypeOfSymbol(p));
-    };
+  /** The value's own literals that rule out every other member: `type === "user/login"`. Undefined when they leave more than one. */
+  private tagOf(source: ts.Type, member: ts.Type, candidates: ts.Type[], path: string): When | undefined {
+    let others = candidates.filter((c) => c !== member);
+    const out: When = [];
     for (const p of this.checker.getPropertiesOfType(source)) {
       const value = this.checker.getTypeOfSymbol(p);
-      if (value.flags & ts.TypeFlags.Unit && takes(member, p.name, value) && candidates.some((c) => takes(c, p.name, value) === false)) return `${p.name} ${this.checker.typeToString(value)}`;
+      const takes = (t: ts.Type) => {
+        const there = this.checker.getPropertyOfType(t, p.name);
+        return !there || this.ok(value, this.checker.getTypeOfSymbol(there));
+      };
+      if (!(value.flags & ts.TypeFlags.Unit) || !this.checker.getPropertyOfType(member, p.name) || !takes(member)) continue;
+      const left = others.filter(takes);
+      if (left.length === others.length) continue;
+      others = left;
+      out.push({ at: path, prop: p.name, values: [this.checker.typeToString(value)] });
+      if (!others.length) return out;
     }
     return undefined;
   }
@@ -783,7 +837,8 @@ export class TypeDiffer {
         path: join(path, sp.name),
         kind: "unknown-prop",
         expected: this.short(target),
-        note: !hint ? undefined : this.fits(sp, target, hint) ? `did you mean "${hint}"?` : `similar name: "${hint}", but its type differs`,
+        types: { expected: [target] },
+        ...(hint ? { hint: { name: hint, fits: this.fits(sp, target, hint) } } : {}),
         source: locOf(sp),
       });
       found = true;
@@ -821,6 +876,7 @@ export class TypeDiffer {
         actual: this.short(value),
         source: locOf(p),
         target: locOf(known[0]!.sym),
+        types: { actual: [value], expected: known.map((k) => k.type) },
       });
     }
     this.reportUnknownProps(source, target, path, accepted);
@@ -905,7 +961,9 @@ export class TypeDiffer {
           kind: "wrong-type",
           expected: this.short(target),
           actual: this.short(source),
-          note: `${this.short(source) === this.short(target) ? "two different declarations with the same name; " : ""}${missingNames.length} properties missing: ${missingNames.slice(0, 4).join(", ")}, …`,
+          lacking: missingNames,
+          types: { actual: [source], expected: [target] },
+          ...(this.short(source) === this.short(target) ? { note: "two different declarations with the same name" } : {}),
         });
         return;
       }
@@ -942,13 +1000,13 @@ export class TypeDiffer {
         const typo = similar.find((x) => this.ok(checker.getTypeOfSymbol(x), checker.getTypeOfSymbol(tp)));
         if (typo) {
           renamed.add(typo.name);
-          this.report({ path: join(path, typo.name), kind: "rename", expected: name, actual: this.short(checker.getTypeOfSymbol(tp)), source: locOf(typo), target: locOf(tp) });
+          this.report({ path: join(path, typo.name), kind: "rename", expected: name, actual: this.short(checker.getTypeOfSymbol(tp)), source: locOf(typo), target: locOf(tp), types: { actual: [checker.getTypeOfSymbol(tp)] } });
           continue;
         }
         // Read from the value the reader's code supplies; inside a callback parameter the roles are the other way round.
         const elsewhere = this.inputs ? undefined : soleLocation(this.program, source, target, tp);
         const alternatives = elsewhere && [{ ...elsewhere, path: path ? `${path}.${elsewhere.path}` : elsewhere.path }];
-        this.report({ path: propPath, kind: "missing", expected: this.short(checker.getTypeOfSymbol(tp)), target: locOf(tp), ...(alternatives ? { alternatives } : {}), ...(similar.length ? { lookalikes: similar.map((x) => x.name) } : {}) });
+        this.report({ path: propPath, kind: "missing", expected: this.short(checker.getTypeOfSymbol(tp)), target: locOf(tp), types: { expected: [checker.getTypeOfSymbol(tp)] }, ...(alternatives ? { alternatives } : {}), ...(similar.length ? { lookalikes: similar.map((x) => ({ name: x.name, ...(locOf(x) ? { loc: locOf(x)! } : {}) })) } : {}) });
         continue;
       }
       const expected = checker.getTypeOfSymbol(tp);
@@ -958,10 +1016,13 @@ export class TypeDiffer {
       const outerNode = this.node;
       this.cur = { s: sp, t: tp };
       this.node = this.writtenFor(sp);
+      const outerTrail = this.trail;
+      this.trail = this.via(propPath, sp, tp);
       if (!outer.s && !outer.t) this.top = this.cur;
       this.diff(actual, expected, propPath, depth + 1);
       this.cur = outer;
       this.top = outerTop;
+      this.trail = outerTrail;
       this.node = outerNode;
     }
 
@@ -972,10 +1033,13 @@ export class TypeDiffer {
       for (const sp of checker.getPropertiesOfType(source)) {
         const outer = this.cur;
         const outerNode = this.node;
+        const outerTrail = this.trail;
         this.cur = { s: sp };
+        this.trail = this.via(join(path, sp.name), sp, undefined);
         this.node = this.writtenFor(sp);
         this.diff(checker.getTypeOfSymbol(sp), info.type, join(path, sp.name), depth + 1);
         this.cur = outer;
+        this.trail = outerTrail;
         this.node = outerNode;
       }
     }
@@ -984,6 +1048,20 @@ export class TypeDiffer {
 
 /** How many separate problems a row stands for. */
 export const weight = (i: Issue) => (i.union?.members.length ?? 1) * (i.within?.members.length ?? 1);
+
+/** Two conditions at once; what both say is said once. */
+const bothHold = (a: When = [], b: When = []): When => [...a, ...b.filter((c) => !a.some((x) => JSON.stringify(x) === JSON.stringify(c)))];
+
+/** The same finding with every path in it rewritten. */
+const rerouted = (i: Issue, to: (path: string) => string): Issue => ({
+  ...i,
+  path: to(i.path),
+  ...(i.when ? { when: i.when.map((c) => ({ ...c, at: to(c.at) })) } : {}),
+  ...(i.trail ? { trail: i.trail.map((s) => ({ ...s, path: to(s.path) })) } : {}),
+});
+
+/** What a finding holds for, for telling two findings about one path apart. */
+export const contextKey = (i: Issue) => JSON.stringify([i.when, i.closest, i.hint, i.elements, i.lacking, i.note]);
 
 const memberLabels = (i: Issue) => [...(i.union?.members ?? []), "/", ...(i.within?.members ?? [])].map((m) => (typeof m === "string" ? m : m.label));
 
@@ -998,10 +1076,10 @@ function collapsePhantoms(issues: Issue[]): Issue[] {
   const out: Issue[] = [];
   for (const i of issues) {
     const path = i.path.replace(PHANTOM, "");
-    const key = `${path.replace(/<[^>]*>/g, "")}|${i.kind}|${i.expected}|${i.actual}|${memberLabels(i).join()}`; // Output vs Input of the same schema say the same thing
+    const key = `${path.replace(/<[^>]*>/g, "")}|${i.kind}|${i.expected}|${i.actual}|${contextKey(i)}|${memberLabels(i).join()}`; // Output vs Input of the same schema say the same thing
     if (seen.has(key)) continue;
     seen.add(key);
-    out.push({ ...i, path });
+    out.push(rerouted(i, (p) => p.replace(PHANTOM, "")));
   }
   return out;
 }
@@ -1009,7 +1087,7 @@ function collapsePhantoms(issues: Issue[]): Issue[] {
 /** `password` unknown + `pass` missing on the same object is one mistake: a rename. */
 function mergeRenames(issues: Issue[]): Issue[] {
   const parentOf = (path: string) => path.replace(/(\.[^.[\]]+|\["[^"]*"\])$/, "");
-  const hint = (i: Issue) => /did you mean "([^"]+)"/.exec(i.note ?? "")?.[1];
+  const hint = (i: Issue) => (i.hint?.fits ? i.hint.name : undefined);
   const drop = new Set<Issue>();
   const out: Issue[] = [];
   for (const i of issues) {
@@ -1031,25 +1109,29 @@ function mergeRenames(issues: Issue[]): Issue[] {
     const want = hint(i)!;
     const parent = parentOf(i.path);
     const missing = issues.find((m) => m.kind === "missing" && m.path === (parent ? `${parent}.${want}` : want))!;
-    out.push({ path: i.path, kind: "rename", expected: want, actual: missing.expected, source: i.source, target: missing.target });
+    out.push({
+      path: i.path, kind: "rename", expected: want, actual: missing.expected, source: i.source, target: missing.target,
+      ...(i.when ? { when: i.when } : {}), ...(i.closest ? { closest: i.closest } : {}), ...(i.trail ? { trail: i.trail } : {}),
+      ...(missing.types?.expected ? { types: { actual: missing.types.expected } } : {}),
+    });
   }
   return out;
 }
 
 /** A look-alike already named on the "missing" row is not repeated on its own row. */
-function dropEchoedNotes(issues: Issue[]): Issue[] {
+function dropEchoedHints(issues: Issue[]): Issue[] {
   return issues.map((i) => {
-    const wanted = i.kind === "unknown-prop" ? /^similar name: "([^"]+)"/.exec(i.note ?? "")?.[1] : undefined;
+    const wanted = i.hint && !i.hint.fits ? i.hint.name : undefined;
     const name = i.path.slice(i.path.lastIndexOf(".") + 1);
     const parent = i.path.slice(0, i.path.lastIndexOf(".") + 1);
-    if (!wanted || !issues.some((m) => m.kind === "missing" && m.path === parent + wanted && m.lookalikes?.includes(name))) return i;
-    const { note: _echo, ...rest } = i;
+    if (!wanted || !issues.some((m) => m.kind === "missing" && m.path === parent + wanted && m.lookalikes?.some((x) => x.name === name))) return i;
+    const { hint: _echo, ...rest } = i;
     return rest;
   });
 }
 
-function finish(issues: Issue[]): Issue[] {
-  return dropEchoedNotes(mergeRenames(collapsePhantoms(issues)));
+function finish(issues: Issue[], differ: TypeDiffer): Issue[] {
+  return dropEchoedHints(mergeRenames(collapsePhantoms(issues))).map((i) => differ.named(i));
 }
 
 /** Names that are plausibly the same property typed differently: one contains the other, or a small edit distance. */

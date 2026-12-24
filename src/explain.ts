@@ -1,9 +1,9 @@
 import path from "node:path";
 import ts from "typescript";
-import { TypeDiffer, join, locOf, type DiffResult, type Issue } from "./diff.ts";
+import { TypeDiffer, contextKey, join, locOf, type DiffResult, type Issue, type Loc } from "./diff.ts";
 import { toldBy, type Told } from "./native.ts";
 import { describeObject, missingProperty, propertyAccessAt, type ObjectInfo, type PropertyAccess } from "./property.ts";
-import { headline, kindText, matchedPhrase, noteOf, ordered, pathLabel, plainDetail, type Row, reportExtras, sitesPhrase, wrapList, lookalikeText, type Seg } from "./render.ts";
+import { contextText, headline, kindText, plainTitle, matchedPhrase, ordered, pathLabel, plainDetail, type Row, reportExtras, sitesPhrase, wrapList, type Seg } from "./render.ts";
 
 const root = () => path.resolve(import.meta.dirname, "..");
 
@@ -41,7 +41,7 @@ export interface Subject {
   /** Its name in a row: the parameter, variable or function. */
   name: string;
   /** How a heading says it; a `code` part is set as code. */
-  title: (string | { code: string })[];
+  title: (string | { code: string; at?: Loc })[];
   /** The code that hands the value over, when the name alone does not place it. */
   code?: string;
 }
@@ -120,12 +120,22 @@ function typeSegs(program: ts.Program, type: ts.TypeNode): Seg[] {
   return out;
 }
 
+/** Where a name used in code is declared, when that is in the project. */
+function declarationOf(program: ts.Program, name: ts.Node): Loc | undefined {
+  const checker = program.getTypeChecker();
+  let symbol = checker.getSymbolAtLocation(ts.isPropertyAccessExpression(name) ? name.name : name);
+  if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
+  const decl = symbol?.declarations?.[0];
+  return decl && !program.isSourceFileDefaultLibrary(decl.getSourceFile()) ? locOf(symbol) : undefined;
+}
+const nodeLoc = (n: ts.Node): Loc => ({ file: n.getSourceFile().fileName, start: n.getStart(), end: n.getEnd() });
+const linkedTo = (at: Loc | undefined) => (at ? { at } : {});
+
 function rootSegsOf(program: ts.Program, anchor: ts.Node): Seg[] | undefined {
+  if (ts.isJsxOpeningElement(anchor) || ts.isJsxSelfClosingElement(anchor)) return [{ code: `<${anchor.tagName.getText()}>`, ...linkedTo(declarationOf(program, anchor.tagName)) }];
   const p = anchor.parent;
   if (!p || !ts.isVariableDeclaration(p) || !ts.isIdentifier(p.name) || !p.type) return undefined;
-  const [first, ...rest] = typeSegs(program, p.type);
-  // Plain text next to plain text is one piece.
-  return first && typeof first === "object" && "code" in first && !first.tone ? [{ code: `${p.name.text}: ${first.code}` }, ...rest] : [{ code: `${p.name.text}: ` }, first!, ...rest];
+  return [{ code: p.name.text, at: nodeLoc(p.name) }, { code: ": " }, ...typeSegs(program, p.type)];
 }
 
 /** Where a node is inside the compared value: `server.tls`, `roles[0]`. Undefined when it is not inside it, or is all of it. */
@@ -152,7 +162,8 @@ const oneLine = (text: string, max: number) => {
 };
 
 /** Names the compared value from the syntax and the resolved signature. A name is never made up: without one it is "argument 2". */
-function subjectOf(checker: ts.TypeChecker, anchor: ts.Node): Subject | undefined {
+function subjectOf(program: ts.Program, anchor: ts.Node): Subject | undefined {
+  const checker = program.getTypeChecker();
   // An element's wrong props are about that element (`<UserCard>`), not about whatever returns or receives it.
   if (ts.isJsxOpeningLikeElement(anchor) || ts.isJsxElement(anchor) || ts.isJsxAttributes(anchor)) return undefined;
   let node = anchor;
@@ -173,15 +184,15 @@ function subjectOf(checker: ts.TypeChecker, anchor: ts.Node): Subject | undefine
     const param = decl && ts.isParameter(decl) && ts.isIdentifier(decl.name) && decl.name.text !== "this" ? decl.name.text : undefined;
     const name = param === undefined ? `argument ${index + 1}` : rest ? `${param}[${index - (params.length - 1)}]` : param;
     const fn = oneLine(p.expression.getText(), 40);
-    return { kind: "argument", name, title: [...(param === undefined ? [`argument ${index + 1}`] : ["argument ", { code: name }]), " of ", { code: fn }], code: oneLine(p.getText(), 90) };
+    return { kind: "argument", name, title: [...(param === undefined ? [`argument ${index + 1}`] : ["argument ", { code: name, ...linkedTo(decl && !program.isSourceFileDefaultLibrary(decl.getSourceFile()) ? nodeLoc((decl as ts.ParameterDeclaration).name) : undefined) }]), " of ", { code: fn, ...linkedTo(declarationOf(program, p.expression)) }], code: oneLine(p.getText(), 90) };
   }
   const fn = ts.isReturnStatement(p) ? (ts.findAncestor(p, ts.isFunctionLike) as ts.FunctionLikeDeclaration | undefined) : ts.isArrowFunction(p) && p.body === node ? p : undefined;
   if (fn) {
     const owner = fn.parent && (ts.isVariableDeclaration(fn.parent) || ts.isPropertyAssignment(fn.parent)) ? fn.parent.name : undefined;
-    const own = (fn.name ?? owner)?.getText();
-    return { kind: "return", name: "return value", title: own ? [{ code: own }, " return value"] : ["return value"] };
+    const own = fn.name ?? owner;
+    return { kind: "return", name: "return value", title: own ? [{ code: own.getText(), at: nodeLoc(own) }, " return value"] : ["return value"] };
   }
-  if (ts.isVariableDeclaration(p) && ts.isIdentifier(p.name)) return { kind: "variable", name: p.name.text, title: [{ code: p.name.text }] };
+  if (ts.isVariableDeclaration(p) && ts.isIdentifier(p.name)) return { kind: "variable", name: p.name.text, title: [{ code: p.name.text, at: nodeLoc(p.name) }] };
   return undefined;
 }
 
@@ -279,7 +290,11 @@ function resolvePair(program: ts.Program, node: ts.Node): Pair | undefined {
           : checker
               .getPropertiesOfType(propsType)
               .filter((p) => !(p.flags & ts.SymbolFlags.Optional) && !seen.has(p.name) && !(p.name === "children" && hasChildren))
-              .map((p): Issue => ({ path: p.name, kind: "missing", expected: differ.short(checker.getTypeOfSymbolAtLocation(p, jsx)) })),
+              .map((p): Issue => {
+                const type = checker.getTypeOfSymbolAtLocation(p, jsx);
+                const target = locOf(p);
+                return { path: p.name, kind: "missing", expected: differ.short(type), types: { expected: [type] }, ...(target ? { target } : {}) };
+              }),
       );
     return { anchor: jsx, source: propsType, target: propsType, root: "", run };
   }
@@ -372,7 +387,7 @@ function sameFindingKey(file: string, p: Pair, issues: Issue[], subject: Subject
   const id = (t: ts.Type) => (t as { id?: number }).id;
   const at = (l?: { file: string; start: number }) => (l ? `${l.file}@${l.start}` : "");
   // Arguments of different functions or parameters are different findings, even with the same two types.
-  return [file, call, id(p.source), id(p.target), ...issues.map((i) => [i.path, i.kind, i.expected, i.actual, i.note, at(i.source), at(i.target), i.union?.members.map((m) => m.label).join(), i.within?.members.map((m) => m.label).join()].join("|"))].join(";");
+  return [file, call, id(p.source), id(p.target), ...issues.map((i) => [i.path, i.kind, i.expected, i.actual, contextKey(i), at(i.source), at(i.target), i.union?.members.map((m) => m.label).join(), i.within?.members.map((m) => m.label).join()].join("|"))].join(";");
 }
 
 export function explainAll(program: ts.Program, only?: ts.SourceFile): Explained[] {
@@ -423,7 +438,7 @@ export function explainAll(program: ts.Program, only?: ts.SourceFile): Explained
         done.set(p.anchor, twin);
         continue;
       }
-      const subject = subjectOf(checker, p.anchor);
+      const subject = subjectOf(program, p.anchor);
       // Rows whose path starts at the value itself are named after it.
       if (subject) for (const i of result.issues) if (/^(?:$|\(|\[)/.test(i.path)) i.subject = subject.name;
       const again = sameFindingKey(sf.fileName, p, result.issues, subject);
@@ -434,7 +449,7 @@ export function explainAll(program: ts.Program, only?: ts.SourceFile): Explained
         if (same.rootLabel !== rootLabelOf(p.anchor)) delete same.rootLabel;
         // Several different values: a heading that names one of them would be wrong about the rest.
         // The same parameter fed by different code keeps its name; only the code of one line is dropped.
-        if (same.subject && JSON.stringify(same.subject.title) !== JSON.stringify(subject?.title)) {
+        if (same.subject && plainTitle(same.subject.title) !== plainTitle(subject?.title ?? [])) {
           if (same.subject.name !== subject?.name) for (const i of same.result.issues) delete i.subject;
           delete same.subject;
         } else if (same.subject && same.subject.code !== subject?.code) delete same.subject.code;
@@ -473,7 +488,7 @@ export function formatReport(e: Explained): string {
     label: kindText(i),
     path: pathLabel(i),
     detail: plainDetail(i),
-    note: [noteOf(i), i.also, lookalikeText(i)].filter(Boolean).join(" · "),
+    note: contextText(i).join(" · "),
     extras: reportExtras(i),
   }));
   const w1 = Math.max(0, ...rows.map((r) => r.label.length));

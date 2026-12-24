@@ -9,6 +9,10 @@ export interface Step {
   at: number;
 }
 
+const PLAIN_ID = /^[A-Za-z_$][\w$]*$/;
+export const join = (path: string, name: string) =>
+  PLAIN_ID.test(name) ? (path ? `${path}.${name}` : name) : `${path}[${JSON.stringify(name)}]`;
+
 /** Index just past the bracket that closes the one at `from`; quoted keys may contain anything. */
 function close(path: string, from: number): number {
   const pairs: Record<string, string> = { "[": "]", "(": ")", "<": ">" };
