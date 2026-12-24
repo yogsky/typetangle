@@ -7,7 +7,7 @@ import { hoverMarkdown, panelHtml } from "../src/render.ts";
 import { Session } from "../src/session.ts";
 
 const decode = (s: string) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&(?:ensp|nbsp);/g, " ").replace(/&#(\d+);/g, (_m, n) => String.fromCharCode(+n)).replace(/&amp;/g, "&");
-const hoverText = (md: string) => decode(md.replace(/\]\(command:[^)]*\)/g, "]").replace(/<br>/g, " / ").replace(/<\/?(span|b|br)\b[^>]*>/g, "")).replace(/^\|[:|-]+\|\n/gm, "");
+const hoverText = (md: string) => decode(md.replace(/\]\(command:[^)]*\)/g, "]").replace(/<\/?(span|b)\b[^>]*>/g, "")).replace(/^\|[:|-]+\|\n/gm, "");
 const panelText = (html: string) =>
   decode(
     html

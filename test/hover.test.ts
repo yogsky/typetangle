@@ -16,12 +16,12 @@ import { runCases } from "./helpers.ts";
 /** What a person reads: no link targets, tags or emphasis. A member marked as not fitting stands in ‹›. */
 const plain = (md: string | undefined) =>
   md === undefined ? undefined : md.replace(/<strong>(.*?)<\/strong>/g, "‹$1›").replace(/<\/?(?:span|code)[^>]*>/g, "").replace(/\[(`[^`]*`|`` .*? ``|\*\*.*?\*\*|(?:&#\d+;|[\w ‹›])+)\]\(command:[^)]*\)/g, "$1").replace(/[*`]/g, "").replace(/&#(\d+);/g, (_m, c) => String.fromCharCode(+c)).replace(/&ensp;/g, "").replace(/ +/g, " ").trim();
-/** Its lines; a row of the comparison is `name | actual | expected`, with what stands under a type after a slash. */
+/** Its lines; a row of the comparison is `name | actual | expected`, and a note under one of them a line of its own that says which. */
 const lines = (e: Explained, at?: number) =>
-  plain(hoverMarkdown(e, at)?.replace(/<br>/g, " / "))
+  plain(hoverMarkdown(e, at))
     ?.split(/\s*\n/)
     .filter((l) => !/^\|:-|^\| \| Property/.test(l))
-    .map((l) => l.replace(/( ·)? ?Open comparison$/, "").replace(/^\| \$\([\w-]+\) \| (.*) \|$/, "$1").replace(/\\\|/g, "|"))
+    .map((l) => l.replace(/( ·)? ?Open comparison$/, "").replace(/^\| \$\([\w-]+\) \| (.*) \|$/, "$1").replace(/^\| \| \| (\S.*) \| \|$/, "↳ Actual: $1").replace(/^\| \| \| \| (.*) \|$/, "↳ Expected: $1").replace(/\\\|/g, "|"))
     .filter(Boolean);
 /** The explanation of a squiggle in an example: the first one that starts at this text on the line. */
 const hoverAt = (file: string, line: number, text: string) => {
@@ -51,7 +51,7 @@ describe("the cases from manual testing", () => {
   it.each([
     ["10-missing-property.ts", 14, ["Did you mean change.accumulated?"]],
     ["10-missing-property.ts", 27, ["Exists when ok === true"]],
-    ["09-union-mismatch.ts", 21, ['id | string / When status === "ok" || status === "cached" | number', 'id | boolean / When status === "legacy" | number']],
+    ["09-union-mismatch.ts", 21, ['id | string | number', '↳ Actual: When status === "ok" || status === "cached"', 'id | boolean | number', '↳ Actual: When status === "legacy"']],
     ["09-union-mismatch.ts", 25, ['width | ‹number› | { px: number; } | ‹"small"› | ‹"large"› | { px: number; }']],
     ["09-union-mismatch.ts", 13, ["ShortcutName matches the expected name property"]],
     ["21-moved-result.ts", 12, ["Exists at size.width"]],
@@ -76,7 +76,7 @@ describe("which findings belong to a squiggle", () => {
     for (const p of ["a", "b"]) expect(page(e)).toContain(`title="${p}"`);
   });
   it("keeps the two halves of one mistake together: the name that is not expected and the similar one that is missing", () => {
-    expect(lines(example("17-closest-variant.ts", 16))).toEqual(['When type === "custom"', "customType | Supplied | No such property", "custom | Missing / Similar property: customType · incompatible type | { name: string; }"]);
+    expect(lines(example("17-closest-variant.ts", 16))).toEqual(['When type === "custom"', "customType | Supplied | No such property", "custom | Missing | { name: string; }", "↳ Actual: Similar property: customType · incompatible type"]);
   });
   it("only counts another mismatch nearby, even one that TypeScript reports nowhere", () => {
     const e = example("04-action-union.ts", 20);
@@ -192,14 +192,14 @@ describe("silence", () => {
 describe("a property wrong in several variants", () => {
   const V = (rest: string, want = "{ id: number }") => only(`declare const r: { s: "a"; id: string } | { s: "b"; id: boolean } | ${rest}; const t: ${want} = r;`);
   it("says how many when some variants are fine", () => {
-    expect(lines(V(`{ s: "c"; id: number }`))).toEqual(['id | string / When s === "a" | number', 'id | boolean / When s === "b" | number']);
+    expect(lines(V(`{ s: "c"; id: number }`))).toEqual(['id | string | number', '↳ Actual: When s === "a"', 'id | boolean | number', '↳ Actual: When s === "b"']);
   });
   it("does not say so when all are wrong", () => {
     expect(lines(V(`{ s: "c"; id: null }`))![0]).not.toContain("variants");
   });
   it("stays apart when different things are required", () => {
     const e = only(`declare const r: { s: "a"; id: string } | { s: "b"; id: boolean }; const t: { s: "a"; id: number } | { s: "b"; id: bigint } = r;`);
-    expect(lines(e)).toEqual(['id | string / When s === "a" | number', 'id | boolean / When s === "b" | bigint']);
+    expect(lines(e)).toEqual(['id | string | number', '↳ Actual: When s === "a"', 'id | boolean | bigint', '↳ Actual: When s === "b"']);
   });
   it("stays apart when the same name sits in different places", () => {
     const e = only(`declare const r: { x: { id: string } | { id: boolean }; id: string }; const t: { x: { id: number }; id: number } = r;`);
@@ -251,6 +251,26 @@ describe("when a property exists", () => {
   });
 });
 
+describe("a note under a type", () => {
+  const V = (n: number) => Array.from({ length: n }, (_, k) => `{ k: "${k}"; v${k}: 1; id: ${["string", "boolean", "bigint", "symbol", "null", "Date", "string[]"][k]} }`).join(" | ");
+  const rowsOf = (e: Explained) => hoverMarkdown(e)!.split("\n").filter((l) => l.startsWith("|")).slice(2).map((l) => l.split(/(?<!\\)\|/).slice(1, -1).map((c) => c.trim()));
+  it("has a row of its own right after its mismatch, with nothing else in it", () => {
+    const rows = rowsOf(only(`declare const s: ${V(2)}; const t: { id: number } = s;`));
+    expect(rows.map((r) => r.map((c) => c !== ""))).toEqual([[true, true, true, true], [false, false, true, false], [true, true, true, true], [false, false, true, false]]);
+    expect(rows.flat().join()).not.toContain("<br>");
+  });
+  it("is not a mismatch: neither the total nor the limit counts it", () => {
+    const e = only(`declare const s: { a: ${V(7)} }; const t: { a: { id: number } } = s;`);
+    const total = e.result.issues.length;
+    const rows = rowsOf(e);
+    const shown = rows.filter((r) => r[0]).length;
+    expect(total).toBe(7);
+    expect(rows.length).toBe(2 * shown);
+    expect(lines(e)![0]).toBe(`a · ${total} mismatches`);
+    expect(plain(hoverMarkdown(e))).toContain(`+${total - shown} more`);
+  });
+});
+
 describe("where a missing property is", () => {
   it("is a question when only the name is alike, and says nothing where TypeScript already asked", () => {
     expect(lines(only(`declare const u: { change: { total: number } }; u.totalChange;`))).toEqual(["Did you mean change.total?"]);
@@ -258,7 +278,7 @@ describe("where a missing property is", () => {
   });
   it("is one sentence only when all of it is under the same parent; otherwise each row says where, with its type", () => {
     const e = only(`declare const v: { size: { w: number; h: number }; at: { x: number } }; const t: { w: number; h: number; x: number } = v;`);
-    expect(lines(e)).toEqual(["w | Missing / Exists at size.w | number", "h | Missing / Exists at size.h | number", "x | Missing / Exists at at.x | number"]);
+    expect(lines(e)).toEqual(["w | Missing | number", "↳ Actual: Exists at size.w", "h | Missing | number", "↳ Actual: Exists at size.h", "x | Missing | number", "↳ Actual: Exists at at.x"]);
     expect(lines(only(`declare const v: { size: { w: number; h: number } }; const t: { w: number; h: number } = v;`))).toEqual(["w and h exist under size"]);
     expect(lines(only(`declare const v: { size: { w: number } }; const t: { w: number } = v;`))).toEqual(["w exists at size.w"]);
     const md = hoverMarkdown(e)!;
@@ -266,7 +286,7 @@ describe("where a missing property is", () => {
   });
   it("does not count a guess among them", () => {
     const e = only(`declare const v: { size: { w: number }; customType: string }; const t: { w: number; custom: { n: 1 } } = v;`);
-    expect(lines(e)).toEqual(["w | Missing / Exists at size.w | number", 'custom | Missing / Similar property: customType · incompatible type | { n: 1; }']);
+    expect(lines(e)).toEqual(["w | Missing | number", "↳ Actual: Exists at size.w", 'custom | Missing | { n: 1; }', '↳ Actual: Similar property: customType · incompatible type']);
   });
 });
 
@@ -291,7 +311,7 @@ describe("callbacks", () => {
       "event.memberId | Accepts number | Must accept string",
       "event.changes | Requires Record<string, boolean> | Not passed in",
     ]);
-    expect(lines(example("13-callbacks.ts", 16))).toEqual(["listen › topic | Accepts number | Must accept T / T extends string"]);
+    expect(lines(example("13-callbacks.ts", 16))).toEqual(["listen › topic | Accepts number | Must accept T", "↳ Expected: T extends string"]);
     expect(lines(example("13-callbacks.ts", 20))).toEqual(["schedule › run › attempt.count | string | number"]);
   });
   it("are one group in the panel: what comes back and what goes in", () => {

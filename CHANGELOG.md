@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- In the hover, the property, Actual and Expected stay on one line when a note such as "When `type === "validation"`" stands under one of them.
+
 ## 0.3.1
 
 - Props that arrive through a spread, as in `<ProductCard {...product} />`, are compared like the ones written out, and required props that nothing provides are listed. Before, there was no explanation for them.

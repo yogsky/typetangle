@@ -703,8 +703,8 @@ function hoverFact(rows: Row[], r: DiagnosticRange): string | undefined {
   return undefined;
 }
 
-/** Actual and expected as cells. Types that look the same once shortened are written out as far as it takes. */
-function cells(i: Row, shared: string | undefined): [string, string] {
+/** Actual and expected as cells, and what is said under them. Types that look the same once shortened are written out as far as it takes. */
+function cells(i: Row, shared: string | undefined): { sides: [string, string]; notes?: [string, string] } {
   const { actual, expected } = sides(i);
   let [has, needs] = [sideMd(i, opened(actual), 44), sideMd(i, opened(expected), 44)];
   const same = clipType(plainParts(actual), 44) === clipType(plainParts(expected), 44) || plainParts(actual) === "{…}";
@@ -721,9 +721,9 @@ function cells(i: Row, shared: string | undefined): [string, string] {
     ...(told ? [] : [mdEsc(failing(i)), ...(i.also ? [mdEsc(i.also)] : [])]),
     ...contextOf(i, shared).map(contextMd),
   ];
-  const note = notes.length ? `<br>${dim(notes.join(" · "))}` : "";
+  const note = dim(notes.join(" · "));
   // A note goes with the side it is about: the union is on the accepting side only when the value comes in.
-  return i.input ? [has.md, needs.md + note] : [has.md + note, needs.md];
+  return { sides: [has.md, needs.md], ...(notes.length ? { notes: i.input ? ["", note] : [note, ""] } : {}) };
 }
 
 /** The members that fail by name while the names are few, or else how many. */
@@ -775,7 +775,12 @@ function hoverTable(e: Explained, all: Row[], r: DiagnosticRange, context: Conte
       ...(above.length ? [dim(above.join(" · ")), ""] : []),
       `| | ${dim("Property")} | ${dim("Actual")} | ${dim("Expected")} |`,
       "|:-|:-|:-|:-|",
-      ...shown.map((i) => `| ${[glyph(i.kind), nameMd(i, parent ? readable(displayPath(i).slice(parent.length)) : undefined), ...cells(i, shared)].map(cell).join(" | ")} |`),
+      ...shown.flatMap((i) => {
+        const { sides, notes } = cells(i, shared);
+        const name = nameMd(i, parent ? readable(displayPath(i).slice(parent.length)) : undefined);
+        // VS Code centers cells and strips `valign`. With the note in a row of its own, the name and both types share a line.
+        return [[glyph(i.kind), name, ...sides], ...(notes ? [["", "", ...notes]] : [])].map((row) => `| ${row.map(cell).join(" | ")} |`);
+      }),
     ],
     more: rest || truncated ? `+${rest || ""}${truncated && rest ? "+" : ""} more` : "",
   };
