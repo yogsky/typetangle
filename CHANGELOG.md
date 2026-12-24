@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- TypeTangle introduces itself at the first error in your code where it has several mismatches to show, instead of when VS Code starts. Once, and not if you have already opened a comparison or the example.
 - In the hover, the property, Actual and Expected stay on one line when a note such as "When `type === "validation"`" stands under one of them.
 
 ## 0.3.1

@@ -20,6 +20,8 @@ const commandsRun = [];
 const globals = new Map();
 const storage = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "tt-storage-"));
 const prompts = [];
+let answer; // what the person clicks in the next notification that has buttons
+let diagnostics = []; // what the editor itself underlines
 let jumps = 0;
 const fake = {
   Position, Range, EventEmitter, StatusBarAlignment: { Left: 1 }, ThemeColor: class { constructor(id) { this.id = id; } },
@@ -27,35 +29,36 @@ const fake = {
   CodeLens: class { constructor(range, command) { this.range = range; this.command = command; } },
   window: {
     activeTextEditor: undefined,
+    state: { focused: true }, onDidChangeWindowState: (f) => { handlers.focus = f; return disp; },
     createOutputChannel: () => ({ appendLine() {}, dispose() {} }),
     createStatusBarItem: () => (statusItem = { show() { this.shown = true; }, hide() { this.shown = false; }, dispose() {} }),
     createTextEditorDecorationType: () => ({ dispose() {} }),
     registerWebviewViewProvider: (id, p) => { reg.view = p; return disp; },
-    onDidChangeActiveTextEditor: () => disp, onDidChangeTextEditorSelection: (f) => { handlers.selection = f; return disp; },
-    showInformationMessage: (m, ...items) => { messages.push(m); if (items.length) prompts.push(m); return Promise.resolve(undefined); }, setStatusBarMessage: (m) => { messages.push(m); },
-    showTextDocument: async (d) => { jumps++; fake.window.activeTextEditor = { document: d, selection: { active: new Position(17, 14) }, setDecorations() {} }; },
+    onDidChangeActiveTextEditor: (f) => { handlers.active = f; return disp; }, onDidChangeTextEditorSelection: (f) => { handlers.selection = f; return disp; },
+    showInformationMessage: (m, ...items) => { messages.push(m); if (!items.length) return Promise.resolve(undefined); prompts.push(m); return Promise.resolve(answer); }, setStatusBarMessage: (m) => { messages.push(m); },
+    showTextDocument: async (d) => { jumps++; fake.window.activeTextEditor = { document: d, selection: { active: new Position(17, 14) }, setDecorations() {} }; handlers.active(fake.window.activeTextEditor); },
   },
   workspace: {
     getConfiguration: () => ({ get: (k, d) => (k in settings ? settings[k] : d) }),
     onDidChangeTextDocument: (f) => { handlers.change = f; return disp; }, onDidSaveTextDocument: () => disp, onDidCloseTextDocument: (f) => { handlers.close = f; return disp; }, onDidChangeConfiguration: () => disp,
     createFileSystemWatcher: () => ({ onDidChange: () => disp, onDidCreate: () => disp, onDidDelete: () => disp, dispose() {} }),
     textDocuments: [],
-    openTextDocument: async (u) => { assert(u.startsWith(storage), "only the scratch example is opened: " + u); return makeDoc(u); },
+    openTextDocument: async (u) => { if (u === fake.workspace.gone) throw new Error("no such file"); const open = fake.workspace.textDocuments.find((d) => d.fileName === u); assert(open || u.startsWith(storage), "only the scratch example is opened: " + u); return open ?? makeDoc(u); },
     asRelativePath: (u) => path.basename(u.fsPath),
   },
-  commands: { registerCommand: (id, fn) => { reg.commands[id] = fn; return disp; }, executeCommand: (id) => { commandsRun.push(id); } },
+  commands: { registerCommand: (id, fn) => { reg.commands[id] = fn; return disp; }, executeCommand: (id, ...args) => { commandsRun.push(id); return id === "typetangle.showPanel" ? reg.commands[id](...args) : undefined; } },
   env: { clipboard: { writeText: async (t) => { clipboard = t; } }, openExternal: async (u) => { opened.push(u); } },
   Uri: { parse: (s) => s, file: (s) => s },
   CodeAction: class { constructor(title, kind) { this.title = title; this.kind = kind; } },
   CodeActionKind: { QuickFix: "quickfix" },
-  languages: { registerCodeActionsProvider: (_l, p, meta) => { reg.actions = p; reg.actionKinds = meta.providedCodeActionKinds; return disp; }, registerHoverProvider: (_l, p) => { reg.hover = p; return disp; }, registerCodeLensProvider: (_l, p) => { reg.lens = p; return disp; }, createLanguageStatusItem: () => (languageItem = { dispose() {} }) },
+  languages: { getDiagnostics: () => diagnostics, onDidChangeDiagnostics: (f) => { handlers.diagnostics = f; return disp; }, registerCodeActionsProvider: (_l, p, meta) => { reg.actions = p; reg.actionKinds = meta.providedCodeActionKinds; return disp; }, registerHoverProvider: (_l, p) => { reg.hover = p; return disp; }, registerCodeLensProvider: (_l, p) => { reg.lens = p; return disp; }, createLanguageStatusItem: () => (languageItem = { dispose() {} }) },
   LanguageStatusSeverity: { Information: 0, Warning: 1, Error: 2 },
 };
 const realLoad = Module._load;
 Module._load = function (request, ...rest) { return request === "vscode" ? fake : realLoad.call(this, request, ...rest); };
 
-function makeDoc(file) {
-  const text = fs.readFileSync(file, "utf8");
+const makeDoc = (file) => makeDocFrom(file, fs.readFileSync(file, "utf8"));
+function makeDocFrom(file, text) {
   const starts = [0]; for (let i = 0; i < text.length; i++) if (text[i] === "\n") starts.push(i + 1);
   const positionAt = (o) => { let l = 0; while (l + 1 < starts.length && starts[l + 1] <= o) l++; return new Position(l, o - starts[l]); };
   return {
@@ -231,12 +234,89 @@ const visible = (s) => s.replace(/<[^>]*>/g, "").replace(/\[([^\]]*)\]\([^)]*\)/
   const last = decorations.at(-1);
   assert(last.length === 1 && /8 mismatches/.test(last[0].renderOptions.after.contentText), "inline text when enabled");
 
-  // First use: asked once, never again.
-  assert.strictEqual(prompts.length, 1, "one welcome on first activation");
-  extension.activate(context);
-  await sleep(1500);
-  assert.strictEqual(prompts.length, 1, "no recurring nag");
+  // First use: introduced once, at an error of the person's own that has several mismatches.
+  assert.strictEqual(prompts.length, 0, "someone who has opened a comparison needs no introduction");
+  const own = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "tt-first-"));
+  const put = (name, source) => { const file = path.join(own, name); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, source); return makeDoc(file); };
+  const wrong = "type T = { a: number; b: number };\ndeclare const v: { a: string; b: string };\nexport const t: T = v;\n";
+  const underline = { source: "ts", range: new Range(new Position(2, 13), new Position(2, 14)) };
+  const show = async (d, shown) => { diagnostics = shown; handlers.active((fake.window.activeTextEditor = { document: d, selection: { active: new Position(0, 0) }, setDecorations() {} })); await sleep(700); };
+  const arrive = async (d) => { handlers.diagnostics({ uris: [d.uri] }); await sleep(50); };
+  const focus = async (focused) => { fake.window.state = { focused }; handlers.focus(fake.window.state); await sleep(50); };
+  const mine = put("mine.ts", wrong), other = put("other.ts", wrong);
+  fake.workspace.textDocuments = [mine, other];
+
+  await show(mine, [underline]);
+  assert.strictEqual(prompts.length, 0, "nor does someone who updates: the flag from the old welcome still counts");
+  globals.clear();
+  const one = [{ source: "ts", range: new Range(new Position(0, 13), new Position(0, 14)) }];
+  await show(put("clean.ts", "export const a = 1;\n"), []);
+  await show(put("simple.ts", "export const a: { x: number } = { x: 'no' };\n"), [{ source: "ts", range: new Range(new Position(0, 34), new Position(0, 35)) }]);
+  await show(put("guess.ts", "declare const v: { a: string; b: string };\nexport const t: { a: number; b: number } | { a: boolean; b: boolean; c: 1 } = v;\n"), [{ source: "ts", range: new Range(new Position(1, 13), new Position(1, 14)) }]);
+  await show(put("node_modules/dep/index.ts", wrong), [underline]);
+  mine.isDirty = true; await show(mine, [underline]); mine.isDirty = false;
+  await show(mine, []); // the editor's TypeScript has not reported yet
+  await show(mine, [{ ...underline, source: "eslint" }]);
+  await show(mine, one); // it reports something else
+  assert.deepStrictEqual(prompts, [], "no introduction without a solid, current error of one's own");
+  assert(!globals.size, "and the one chance is not used up");
+  // The editor's errors arrive after ours, with the cursor untouched. First for another file, then while the window is in the background.
+  diagnostics = [underline]; await arrive(other);
+  await focus(false); await arrive(mine); await show(mine, [underline]);
+  assert.deepStrictEqual(prompts, [], "nothing for another file, or in a window nobody is looking at");
+  assert(!globals.size, "which does not use up the chance either");
+  await focus(true);
+  assert.deepStrictEqual(prompts, ["TypeTangle found 2 mismatches at line 3."], "introduced when the person is back");
+  await arrive(mine); await focus(false); await focus(true); await show(other, [underline]);
+  assert.strictEqual(prompts.length, 1, "once");
+  globals.clear(); prompts.length = 0; await show(mine, []); diagnostics = [underline]; await arrive(mine);
+  assert.strictEqual(prompts.length, 1, "in a focused window, as soon as the editor shows the error");
+  extension.activate(context); await sleep(1000);
+  assert.strictEqual(prompts.length, 1, "dismissed: never again, in this window or the next");
   reg.view.resolveWebviewView(view); // the second activation registered its own panel
+
+  // "Open comparison" opens the error it named, whatever has happened since.
+  const later = async (change, at = underline) => {
+    globals.clear(); let click; answer = new Promise((r) => { click = r; }); commandsRun.length = 0; messages.length = 0;
+    await show(mine, [at]); await show(other, []);
+    change?.(); click("Open comparison"); await sleep(1200);
+    return fake.window.activeTextEditor.document.fileName;
+  };
+  assert.strictEqual(await later(), mine.fileName, "from another file, back to the error's own");
+  assert(new RegExp(`const wanted = ${wrong.lastIndexOf("t: T")};`).test(html) && commandsRun.includes("typetangle.panel.focus"), "with its card revealed");
+  const edit = (text) => () => { Object.assign(mine, { ...makeDocFrom(mine.fileName, text), version: mine.version + 1, isDirty: true }); handlers.change({ document: mine, contentChanges: [{}] }); };
+  assert.strictEqual(await later(edit(`// moved down\n${wrong}`)), mine.fileName, "the error moved");
+  assert(new RegExp(`const wanted = ${`// moved down\n${wrong}`.lastIndexOf("t: T")};`).test(html), "and is found where it is now");
+  const restore = (text = wrong) => { fs.writeFileSync(mine.fileName, text); edit(text)(); mine.isDirty = false; };
+  const refused = async (why, change, at) => {
+    assert.strictEqual(await later(change, at), other.fileName, `${why}: the person stays where they are`);
+    assert(messages.some((m) => /has changed or is no longer available/.test(m)) && !commandsRun.includes("typetangle.panel.focus"), `${why}: and is told, not shown something else`);
+    restore();
+  };
+  restore();
+  await refused("resolved", edit(wrong.replace(/string/g, "number")));
+  await refused("a different error at the same offset", edit(wrong.replace(/string/g, "boolean").replace("type T = { a: number", "type T = { a: string")));
+  const twins = `${wrong}export const u: T = v;\n`;
+  restore(twins);
+  assert.strictEqual(await later(), mine.fileName, "of two with the same message");
+  assert(new RegExp(`const wanted = ${twins.indexOf("t: T")};`).test(html), "the one that was named");
+  restore(twins);
+  await refused("fixed, while another with the same message stays", edit(twins.replace("export const t: T = v;", "")));
+  const block = "{\n  const t: T = v;\n}\n", single = wrong.replace("export const t: T = v;\n", block), inBlock = { source: "ts", range: new Range(new Position(3, 8), new Position(3, 9)) };
+  restore(single + block);
+  await refused("two that look alike, one of them removed", edit(`// one left\n${single}`), inBlock);
+  restore(single);
+  await refused("copied, so that there are two now", edit(`// two now\n${single}${block}`), inBlock);
+  await refused("deleted", () => { fake.workspace.textDocuments = [other]; fake.workspace.gone = mine.fileName; });
+  fake.workspace.textDocuments = [mine, other]; fake.workspace.gone = undefined;
+
+  // "Try an example" from the notification; the example itself is never introduced.
+  globals.clear(); answer = "Try an example"; prompts.length = 0;
+  await show(mine, [underline]); await sleep(1200);
+  assert.strictEqual(path.dirname(fake.window.activeTextEditor.document.fileName), storage, "the example opens");
+  assert.strictEqual(prompts.length, 1);
+  answer = undefined; diagnostics = []; fake.workspace.textDocuments = [];
+  fs.rmSync(own, { recursive: true, force: true });
 
   // Status tells apart filtered, unexplained and clean.
   settings.codeLens = false; settings.inline = false;

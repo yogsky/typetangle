@@ -7,7 +7,7 @@ import { Session } from "./session.ts";
 import { formatReport, type Explained } from "./explain.ts";
 import { EXAMPLE_FILE, EXAMPLE_SOURCE } from "./example.ts";
 import { emptyNote, fileState, languageStatus, statusText, type FileState } from "./status.ts";
-import { headline, hoverMarkdown, inlineText, panelHtml, worthShowing, type PanelItem } from "./render.ts";
+import { combined, headline, hoverMarkdown, inlineText, panelHtml, worthShowing, type PanelItem } from "./render.ts";
 
 const LANGS = ["typescript", "typescriptreact"];
 const WELCOMED = "typetangle.welcomed";
@@ -43,6 +43,11 @@ function projectTsVersion(file: string): string | undefined {
 }
 /** Whether a position is on one of the errors an explanation covers. */
 const covers = (e: Explained, offset: number) => e.ranges.some((r) => offset >= r.start && offset <= r.start + r.length);
+/** Whether any part of a range is on one of them. */
+const touches = (doc: vscode.TextDocument, e: Explained, { start, end }: vscode.Range) => e.ranges.some((r) => doc.offsetAt(start) <= r.start + r.length && doc.offsetAt(end) >= r.start);
+const tsErrors = (list: readonly vscode.Diagnostic[]) => list.filter((d) => d.source === "ts");
+/** Several mismatches, from a finished comparison with the very type TypeScript means: not a guessed variant or one overload of many. */
+const isSolid = (e: Explained) => !e.object && !e.overloaded && !e.result.incomplete && combined(e.result.issues).length > 1 && !e.result.issues.some((i) => i.closest);
 
 const minor = (v: string) => v.split(".").slice(0, 2).join(".");
 
@@ -141,6 +146,7 @@ export function activate(context: vscode.ExtensionContext) {
       pending = false;
       if (editor && isTs(editor.document)) compute(editor.document);
       paint(editor);
+      void welcome();
     }, delay);
   }
 
@@ -195,12 +201,37 @@ export function activate(context: vscode.ExtensionContext) {
     }, 800);
   }
 
-  /** Once per install, not once per window: a first step, then never again. */
+  /** Once per install, at the first error in the person's own code where the comparison clearly adds something. */
   async function welcome() {
-    if (context.globalState.get<boolean>(WELCOMED)) return;
-    await context.globalState.update(WELCOMED, true);
-    const pick = await vscode.window.showInformationMessage("TypeTangle is on: hover a big type error to see exactly what doesn't match.", "Try an example");
-    if (pick) await tryExample();
+    const doc = vscode.window.activeTextEditor?.document;
+    // Unsaved code is code still being written: half an object is not a mismatch worth pointing out.
+    if (!doc || doc.isDirty || !vscode.window.state.focused || context.globalState.get<boolean>(WELCOMED) || /[\\/]node_modules[\\/]/.test(doc.fileName)) return;
+    const list = current(doc);
+    if (!list.some(isSolid)) return;
+    // Only what the editor underlines too: its TypeScript can still be loading, or be another version.
+    const shown = tsErrors(vscode.languages.getDiagnostics(doc.uri));
+    const e = list.filter(isSolid).find((x) => shown.some((d) => touches(doc, x, d.range)));
+    if (!e) return;
+    void context.globalState.update(WELCOMED, true);
+    const text = doc.getText();
+    const pick = await vscode.window.showInformationMessage(`TypeTangle found ${headline(e)} at line ${e.line}.`, "Open comparison", "Try an example");
+    if (pick === "Try an example") await tryExample();
+    else if (pick) await openLater(e, text, list);
+  }
+
+  /** Opens the comparison of an error found a while ago, in `text` and among `list`, or says so when it cannot be told which one that is now. */
+  async function openLater(e: Explained, text: string, list: Explained[]) {
+    const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(e.fileName)).then((d) => d, () => undefined); // the file may be gone
+    if (doc && !stored(doc)) compute(doc);
+    const lineOf = (x: { line: number }, source: string) => source.split("\n")[x.line - 1]?.trim();
+    // Every place with the same message on the same line of code; one comparison can stand for several.
+    const alike = (all: Explained[], source: string) => all.filter((x) => x.native === e.native).flatMap((x) => x.sites ?? [x]).filter((x) => lineOf(x, source) === lineOf(e, text));
+    const now = doc ? alike(current(doc), doc.getText()) : [];
+    // In the same text it is where it was. In a changed one, only if nothing looked like it then and nothing else does now.
+    const hit = doc?.getText() === text ? now.find((x) => x.start === e.start) : now.length === 1 && alike(list, text).length === 1 ? now[0] : undefined;
+    if (!hit) return void vscode.window.showInformationMessage("TypeTangle: that comparison has changed or is no longer available.");
+    await goto(e.fileName, hit.start);
+    await vscode.commands.executeCommand("typetangle.showPanel", e.fileName, hit.start, epoch);
   }
 
   const configs = vscode.workspace.createFileSystemWatcher("**/tsconfig*.json");
@@ -216,6 +247,12 @@ export function activate(context: vscode.ExtensionContext) {
       showStatus(e.textEditor);
       panel.update(e.textEditor);
     }),
+    // The editor's own errors often arrive after ours, or while the person is in another window.
+    vscode.languages.onDidChangeDiagnostics(({ uris }) => {
+      const active = vscode.window.activeTextEditor?.document.uri.toString();
+      if (uris.some((u) => u.toString() === active)) void welcome();
+    }),
+    vscode.window.onDidChangeWindowState(() => void welcome()),
     vscode.workspace.onDidChangeTextDocument((e) => {
       if (!isTs(e.document) || e.contentChanges.length === 0) return;
       syncText(e.document);
@@ -279,6 +316,7 @@ export function activate(context: vscode.ExtensionContext) {
     }),
     vscode.commands.registerCommand("typetangle.tryExample", tryExample),
     vscode.commands.registerCommand("typetangle.showPanel", async (file?: string, start?: number, at?: number) => {
+      void context.globalState.update(WELCOMED, true);
       // Without a named error (palette, status bar) go to the one under the cursor.
       const under = typeof file === "string" ? undefined : findHit(undefined, 0);
       await vscode.commands.executeCommand("typetangle.panel.focus");
@@ -293,14 +331,13 @@ export function activate(context: vscode.ExtensionContext) {
       {
         provideCodeActions(doc, range, context) {
           if (context.only && !context.only.intersects(vscode.CodeActionKind.QuickFix)) return undefined;
-          const errors = context.diagnostics.filter((d) => d.source === "ts");
+          const errors = tsErrors(context.diagnostics);
           if (!errors.length) return undefined;
           if (!stored(doc)) {
             if (pending || !results.has(doc.uri.toString())) return undefined;
             compute(doc);
           }
-          const from = doc.offsetAt(range.start), to = doc.offsetAt(range.end);
-          const hit = current(doc).find((e) => e.ranges.some((r) => from <= r.start + r.length && to >= r.start));
+          const hit = current(doc).find((e) => touches(doc, e, range));
           if (!hit) return undefined;
           const action = new vscode.CodeAction("Open comparison (TypeTangle)", vscode.CodeActionKind.QuickFix);
           action.diagnostics = errors;
@@ -357,7 +394,6 @@ export function activate(context: vscode.ExtensionContext) {
   );
 
   refresh(vscode.window.activeTextEditor, 0);
-  void welcome();
 }
 
 export function deactivate() {}

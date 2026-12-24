@@ -30,7 +30,7 @@
     "zod": "^4.6.7"
   },
   "displayName": "TypeTangle - Untangle TypeScript type errors",
-  "description": "Understand complex TypeScript errors without reading walls of text: what your code has, next to what is expected.",
+  "description": "Complex TypeScript errors, untangled. See what you have next to what's expected, including mismatches TypeScript's message leaves out.",
   "version": "0.3.1",
   "publisher": "EdenViz",
   "engines": {

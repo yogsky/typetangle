@@ -2,9 +2,9 @@
   <img src="media/banner.png" alt="TypeTangle: Untangle your type errors." width="100%">
 </p>
 
-**Understand complex TypeScript errors without reading walls of text.**
+**Complex TypeScript errors, untangled.**
 
-When two large types don't match, the answer is somewhere in a long, nested message. TypeTangle compares the same two types and shows what your code has next to what is expected.
+See what you have next to what's expected, including mismatches TypeScript's message leaves out.
 
 ![Before: a long TypeScript error about a react-hook-form control. After: TypeTangle lists the three fields that don't match. Then: six errors in the Problems list, and the same six in one TypeTangle table with Actual and Expected.](media/typetangle-demo.gif)
 
