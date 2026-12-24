@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { collapseRuns, hoverMarkdown, panelHtml, worthShowing, kindText, matchedPhrase, clipPath, clipType, paramOf, displayPath } from "../src/render.ts";
+import { collapseRuns, hoverMarkdown, panelHtml, worthShowing, kindText, matchedPhrase, clipPath, clipType, displayPath } from "../src/render.ts";
 import { runCases, keys } from "./helpers.ts";
 import fs from "node:fs";
 import path from "node:path";
@@ -8,7 +8,7 @@ import { Session } from "../src/session.ts";
 describe("render helpers", () => {
   it("never shows a scary match count", () => {
     expect(matchedPhrase(0)).toBe("");
-    expect(matchedPhrase(1)).toBe("1 other part match");
+    expect(matchedPhrase(1)).toBe("1 other property matches");
     expect(matchedPhrase(923)).toBe("everything else matches");
   });
   it("clips long paths at segment boundaries, keeping the leaf", () => {
@@ -38,9 +38,11 @@ describe("render helpers", () => {
     expect(clipType(t).length).toBeLessThanOrEqual(90);
     expect(clipType(t)).toMatch(/\+\d+\)/);
   });
-  it("shows onClick(event) as onClick", () => {
-    expect(displayPath({ path: "onClick(event)", kind: "wrong-type", expected: "string", actual: "number" } as any)).toBe("onClick");
-    expect(paramOf({ path: "onClick(event)", kind: "wrong-type", expected: "string", actual: "number" } as any)?.name).toBe("event");
+  it("names the parameter a callback mismatch is in, and a root value by what it is called", () => {
+    expect(displayPath({ path: "onClick(event)", kind: "wrong-type", expected: "string" })).toBe("onClick(event)");
+    expect(displayPath({ path: "", kind: "wrong-type", expected: "number", subject: "options" })).toBe("options");
+    expect(displayPath({ path: "(label)", kind: "wrong-type", expected: "number", subject: "log" })).toBe("log(label)");
+    expect(displayPath({ path: "", kind: "wrong-type", expected: "number" })).toBe("value");
   });
 });
 
@@ -111,21 +113,15 @@ describe("hover focus", () => {
   const e = new Session().explain(abs)[0]!;
   const at = (needle: string) => fs.readFileSync(abs, "utf8").indexOf(needle) + 1;
   it("speaks only for the property under the cursor when TypeScript split the error", () => {
-    const md = hoverMarkdown(e, at("variant="));
-    // TypeScript's own message covers `variant`; the hover adds what it cannot: the other problems.
-    expect(md).toContain("5 differences in `<Button>`");
-    expect(md).toContain("`size`");
-    expect(md).toContain("`onClick`");
-    expect(md).not.toContain("`variant`");
-    expect(md).not.toContain("Also in this error");
+    // `variant` is one plain mismatch and the others have errors of their own: they are counted, not named.
+    expect(hoverMarkdown(e, at("variant="))).toMatch(/^4 other issues in `<Button>` · \[Open comparison\]/);
+    const md = hoverMarkdown(e, at("onClick="));
+    expect(md).toMatch(/onClick › .*\*\*event\*\*.*\| Accepts `string` \| Must accept /);
+    expect(md).not.toMatch(/variant|size|disabled/);
   });
-  it("falls back to the full grouped list when the cursor is not on a property", () => {
-    const md = hoverMarkdown(e, at("Button"));
-    expect(md).not.toContain("Also in this error");
-    expect(md).toContain("onClick");
-  });
-  it("without a position, shows the full list", () => {
-    expect(hoverMarkdown(e)).not.toContain("Also in this error");
+  it("leaves every one of them in the panel", () => {
+    const html = panelHtml([{ explained: e, codeLine: "", active: false, index: 0 }], "x");
+    for (const p of ["variant", "size", "onClick › event", "style.colour", "disabled"]) expect(html).toContain(`title="${p}"`);
   });
 });
 
@@ -135,42 +131,30 @@ describe("when TypeScript reports several separate errors", () => {
   const e = new Session().explain(abs)[0]!;
   const at = (needle: string) => text.lastIndexOf(needle) + 1;
   it("hover speaks only for the squiggle under the cursor", () => {
-    const md = hoverMarkdown(e, at("sampleRate:"));
-    expect(md).toContain("6 differences in `settings`");
-    expect(md).toContain("`server.port`");
-    expect(md).toContain("`logging.level`");
-    expect(md).not.toContain("sampleRate");
-    expect(md).not.toContain("Also in this error");
-    expect(md).toContain("Open all in the TypeTangle panel");
-  });
-  it("finds the problem from anywhere on its property, not just its key", () => {
-    const okta = hoverMarkdown(e, at('"okta"'));
-    expect(okta).not.toContain("providers");
-    expect(okta).toContain("`server.port`");
+    for (const p of ["sampleRate:", '"okta"']) expect(hoverMarkdown(e, at(p))).toMatch(/^5 other issues in `settings` · \[Open comparison\]/);
     const tls = hoverMarkdown(e, at("tls:"));
-    expect(tls).not.toContain("tls.key");
-    expect(tls).toContain("`server.port`");
+    expect(tls).toMatch(/server\.tls\..*\*\*key\*\*.*\| Missing \| /);
+    expect(tls).not.toMatch(/port|level|sampleRate|more|mismatches/);
+    const md = hoverMarkdown(e, at("password:"));
+    expect(md).toMatch(/^Did you mean \[`pass`\]/);
+    expect(md).not.toMatch(/port|level|sampleRate/);
   });
-  it("names the parent the problems hang off, in the panel and the full hover", () => {
+  it("names the parent in the panel, and says a shared path once", () => {
     expect(e.rootLabel).toBe("settings: Settings");
     const html = panelHtml([{ explained: e, codeLine: "", active: false, index: 0 }], "x");
-    expect(html).toContain(">settings: Settings</td>");
-    expect(hoverMarkdown(e)).toContain("**settings: Settings**");
-    // flat rows: every row carries its full path from the root (muted prefix, bold leaf), no group headings
-    expect(html).toMatch(/<span class="pre">server\.<wbr>tls\.<wbr><\/span>key/);
-    expect(html).not.toContain('class="grp"');
-    expect(hoverMarkdown(e)).toContain("**key**");
-    expect(hoverMarkdown(e)).toContain("server.tls.");
-    // a firmer line separates clusters of the same top-level property
-    expect((html.match(/<tr class="cl /g) ?? []).length).toBe(4);
+    expect(html).toContain('<code class="t-type">Settings</code></span><span class="count"> · 6 mismatches</span></h3>');
+    expect(html.match(/>settings</g)).toHaveLength(1); // not repeated under the heading
+    // one problem per parent here, so each row carries its own full path (muted prefix, bold leaf)
+    expect(html).toMatch(/<span class="pre">server<wbr>\.tls<wbr>\.<\/span><b>key<\/b>/);
+    expect(html).not.toContain('class="group"');
   });
   it("panel rows say which line each problem is on", () => {
     const lineAt = (loc: { start: number }) => text.slice(0, loc.start).split("\n").length;
     const html = panelHtml([{ explained: e, codeLine: "", active: false, index: 0, lineAt }], "x");
-    expect(html).toContain("lines 17-25");
+    expect(html).toContain("line 17</button>");
     expect(html).toContain("L25");
     expect(html).toContain("L20");
-    expect(html).toContain("6 separate errors");
+    expect(html).not.toContain("separate errors");
   });
 });
 
@@ -201,16 +185,17 @@ describe("staying quiet on simple errors", () => {
 });
 
 describe("callback parameters in the panel", () => {
-  it("shows what you wrote as actual and what the caller passes as expected", () => {
+  it("shows what your callback accepts as actual and what it must accept as expected", () => {
     const abs = path.resolve("examples/03-react-props.tsx");
     const e = new Session().explain(abs)[0]!;
     const html = panelHtml([{ explained: e, codeLine: "", active: false, index: 0 }], "x");
-    const row = html.split("<tr").find((r) => r.includes(">onClick</a>") || r.includes("onClick"))!;
-    const [before, after] = row.split('class="exp"');
-    expect(before).toContain("(event: ");
-    expect(before).toContain("string");
-    expect(after).toContain("MouseEvent");
-    expect(after).not.toContain("string");
+    const row = html.split('class="r item').find((r) => r.includes("<b>event</b>"))!;
+    const [actual, expected] = row.split('class="now"')[1]!.split('class="exp"');
+    expect(actual).toContain("Accepts ");
+    expect(actual).toContain("string");
+    expect(expected).toContain("Must accept ");
+    expect(expected).toContain("MouseEvent");
+    expect(expected).not.toContain("string");
   });
 });
 
@@ -223,8 +208,10 @@ describe("one TypeScript error, many problems", () => {
     const md = hoverMarkdown(e, text.lastIndexOf("user={") + 1);
     expect(md).not.toContain("Also in this error");
     expect(md).not.toContain("Also wrong");
-    for (const p of ["id", "email", "role", "address", "theme", "notifications"]) expect(md).toContain(p);
-    expect(md).toContain("6 differences");
+    // the preview shows the first few and says how many are left; none of it is narrowed to one property
+    expect(md).toContain("+3 more");
+    const html = panelHtml([{ explained: e, codeLine: "", active: false, index: 0 }], "x");
+    for (const p of ["id", "email", "role", "address", "theme", "notifications"]) expect(html).toContain(p);
   });
 });
 
@@ -250,15 +237,20 @@ describe("audit regressions", () => {
     expect(issues.length).toBe(1);
     expect(issues[0]!.actual).toBe("boolean");
   });
+  it("does not take the text \"null\" for null, nor lose it in a type that is cut short", () => {
+    const word = (type: string) => kindText(runCases({ n: `declare const s: { v: ${type}; w: 1 }; const t: { v: ${type.replace(/ \| (?:null|undefined)$/, "")}; w: 2 } = s;` }).n![0]!.result.issues.find((x) => x.kind === "maybe-undefined")!);
+    expect(word('"null" | "x" | undefined')).toBe("May be undefined");
+    expect(word(`${Array.from({ length: 30 }, (_, k) => `"member${k}"`).join(" | ")} | null`)).toBe("May be null");
+  });
   it("says null when it is null and undefined when it is undefined", () => {
     const [a, b, c] = r.nulls![0]!.result.issues;
-    expect(kindText(a!)).toBe("Possibly null");
-    expect(kindText(b!)).toBe("Possibly undefined");
-    expect(kindText(c!)).toBe("Possibly null/undefined");
-    expect(hoverMarkdown(r.nulls![0]!)).toContain("may be `null`");
+    expect(kindText(a!)).toBe("May be null");
+    expect(kindText(b!)).toBe("May be undefined");
+    expect(kindText(c!)).toBe("May be null/undefined");
+    expect(hoverMarkdown(r.nulls![0]!)).toMatch(/\*\*b\*\*.*\| <code>number.*<strong>undefined<\/strong>/);
   });
   it("does not suggest one-letter names for each other", () => {
-    for (const i of r.excess![0]!.result.issues) expect(i.note ?? "").not.toContain("did you mean");
+    for (const i of r.excess![0]!.result.issues) expect(i.hint).toBeUndefined();
   });
   it("still catches real typos, including swapped letters", () => {
     const rename = r.typo![0]!.result.issues.find((i) => i.kind === "rename");
@@ -283,15 +275,13 @@ describe("what you actually wrote", () => {
   });
 });
 
-describe("hover rows stay on one line", () => {
+describe("a hover line has the name and both types", () => {
   const e = runCases({
     long: `type C = { organizationDisplayNameForInvoicesAndLegalDocuments: string; defaultNotificationDeliveryPreferences: { emailDigestFrequencyInHours: number } };
 declare const src: { organizationDisplayNameForInvoicesAndLegalDocuments: number; defaultNotificationDeliveryPreferences: { emailDigestFrequencyInHours: string } };
 const config: C = src;`,
   }).long![0]!;
-  it("puts the name and the types on the same row, even for long names", () => {
-    const rows = hoverMarkdown(e).split("\n").filter((l) => l.includes("$(error)"));
-    expect(rows).toHaveLength(2);
-    for (const row of rows) expect(row).toContain("→");
+  it("even for long names", () => {
+    expect(hoverMarkdown(e)).toMatch(/\*\*emailDigestFrequencyInHours\*\*.*\| `string` \| \[`number`\]/);
   });
 });

@@ -12,7 +12,6 @@ const t1 = performance.now();
 const explained = explainAll(program);
 const t2 = performance.now();
 console.log(`TS check ${(t1 - t0).toFixed(0)}ms · ${diags.length} diagnostics · TypeTangle ${(t2 - t1).toFixed(0)}ms · ${explained.length} explained\n`);
-const covered = new Set(explained.map((e) => `${e.file}:${e.line}`));
 for (const d of diags) {
   const line = d.file!.getLineAndCharacterOfPosition(d.start!).line + 1;
   const name = path.basename(d.file!.fileName);

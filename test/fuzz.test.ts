@@ -1,7 +1,5 @@
-import { writeFileSync } from "node:fs";
 import { afterAll, describe, expect, it } from "vitest";
 import { runCases, keys } from "./helpers.ts";
-import type { Explained } from "../src/explain.ts";
 
 // Mutation fuzz: build a big random target type, copy it, corrupt k random properties in the copy,
 // and require the diff to report exactly those k problems (right path, right kind) and nothing else.
@@ -187,5 +185,4 @@ afterAll(() => {
       `\n  injected problems=${stats.totalProblems}  pointed at by TS's explanation chain=${stats.nativeNamed} (${((100 * stats.nativeNamed) / stats.totalProblems).toFixed(0)}%)` +
       `\n  lines: TS native=${stats.nativeLines}  TypeTangle=${stats.ourLines}\n`;
   console.log(summary);
-  writeFileSync("/tmp/fuzz-summary.txt", summary);
 });

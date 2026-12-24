@@ -1,4 +1,5 @@
 import ts from "typescript";
+import { PLAIN_ID } from "./path.ts";
 import { typeNames, type TypeNames } from "./names.ts";
 import { tellsApart } from "./when.ts";
 import { TypeDiffer, join, locOf, similarNames, type Alternative, type Issue, type Loc } from "./diff.ts";
@@ -45,7 +46,7 @@ const UBIQUITOUS = new Set(["toString", "toLocaleString", "valueOf", "constructo
 const MAX_SCANNED = 400;
 const MAX_ALTERNATIVES = 3;
 
-function isTuple(t: ts.Type): t is ts.TypeReference {
+export function isTuple(t: ts.Type): t is ts.TypeReference {
   return !!((t as ts.ObjectType).objectFlags & ts.ObjectFlags.Reference) && !!(((t as ts.TypeReference).target?.objectFlags ?? 0) & ts.ObjectFlags.Tuple);
 }
 
@@ -155,7 +156,6 @@ interface Nested {
   unsure: boolean;
 }
 
-const PLAIN_NAME = /^[A-Za-z_$][\w$]*$/;
 const scans = new WeakMap<ts.Type, Nested[]>();
 
 /** The type's own properties and those one level further in, nearest first. */
@@ -176,7 +176,7 @@ function nestedProps(program: ts.Program, type: ts.Type): Nested[] {
       const path = [...segments, p.name];
       const optional = nullable(declared);
       const unsure = inUnsure || optional || !!(p.flags & ts.SymbolFlags.Optional);
-      const read = access && !PLAIN_NAME.test(p.name) && access.endsWith("?") ? `${access}.[${JSON.stringify(p.name)}]` : join(access, p.name);
+      const read = access && !PLAIN_ID.test(p.name) && access.endsWith("?") ? `${access}.[${JSON.stringify(p.name)}]` : join(access, p.name);
       nested.push({ path: here, access: read, type: inner, segments: path, sym: p, optional, unsure });
       if (depth < 2 && !(inner.flags & PRIMITIVE) && !isBuiltIn(program, inner) && !inner.getCallSignatures().length && !inner.isUnion()) walk(own(inner), here, path, depth + 1, unsure, optional ? `${read}?` : read);
     }

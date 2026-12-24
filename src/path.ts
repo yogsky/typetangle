@@ -9,7 +9,7 @@ export interface Step {
   at: number;
 }
 
-const PLAIN_ID = /^[A-Za-z_$][\w$]*$/;
+export const PLAIN_ID = /^[A-Za-z_$][\w$]*$/;
 export const join = (path: string, name: string) =>
   PLAIN_ID.test(name) ? (path ? `${path}.${name}` : name) : `${path}[${JSON.stringify(name)}]`;
 

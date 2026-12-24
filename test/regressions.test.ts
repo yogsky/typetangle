@@ -39,11 +39,11 @@ describe("panel navigation", () => {
   const { program, fileNames } = virtualProgram({ "p.ts": `type T = { a: { b: number }; c: string };\nexport const v: T = { a: { b: "1" }, c: 2 };\n` });
   const explained = explainAll(program, program.getSourceFile(fileNames[0]!)!)[0]!;
   const out = panelHtml([{ explained, codeLine: "export const v", active: true, index: 0 }], "p.ts");
-  it("uses real buttons, which the keyboard can reach, with a visible focus ring", () => {
+  it("can be reached with the keyboard, with a visible focus ring", () => {
     expect(out).toMatch(/<button type="button" class="jump"/);
-    expect(out).toMatch(/<button type="button" class="goto"/);
+    expect(out).toMatch(/<span role="link" tabindex="0" class="goto"/);
     expect(out).not.toMatch(/<a [^>]*class="(goto|jump)/);
-    expect(out).toContain("button:focus-visible");
+    expect(out).toContain("button:focus-visible,[role=link]:focus-visible");
   });
 });
 
@@ -61,5 +61,40 @@ describe("Session overlay", () => {
     session.setText(dep, undefined);
     expect(session.explain(main)).toHaveLength(0);
     fs.rmSync(dir, { recursive: true, force: true });
+  });
+  it("uses the referenced config that has the file, as in a Vite project", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tt-"));
+    const write = (name: string, text: unknown) => {
+      fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+      fs.writeFileSync(path.join(dir, name), typeof text === "string" ? text : JSON.stringify(text));
+      return path.join(dir, name);
+    };
+    write("tsconfig.json", { files: [], references: [{ path: "./tsconfig.node.json" }, { path: "./tsconfig.app.json" }] });
+    write("tsconfig.node.json", { compilerOptions: { strict: false, types: [] }, include: ["*.config.ts"] });
+    write("tsconfig.app.json", { compilerOptions: { strict: true, types: [] }, include: ["src"] });
+    const source = "declare const s: { a: string | undefined; b: number | null };\nexport const t: { a: string; b: number } = s;\n";
+    const loose = write("vite.config.ts", source);
+    const app = write("src/app.ts", source);
+    const session = new Session();
+    expect(session.explain(app)[0]?.result.issues.map((i) => i.kind)).toEqual(["maybe-undefined", "maybe-undefined"]);
+    expect(session.explain(loose)).toHaveLength(0); // the other config is not strict
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe("a union tried member by member at every level", () => {
+  const nested = (depth: number) => {
+    const variants = Array.from({ length: 6 }, (_, i) => `{ n${i}?: 1; kid: E | null; v: number }`).join(" | ");
+    const value = (k: number): string => (k ? `{ kid: ${value(k - 1)}; v: 1 }` : `{ kid: null; v: "x" }`);
+    const { program } = virtualProgram({ "deep.ts": `type E = ${variants};\nexport const e: E = ${value(depth)};\n` });
+    return explainAll(program)[0]!.result;
+  };
+  it("finds the one leaf when it is not too deep", () => {
+    expect(nested(3)).toMatchObject({ incomplete: false, issues: [{ path: "kid.kid.kid.v", kind: "wrong-type" }] });
+  });
+  it("stops at a shared limit, and says so, instead of taking six times longer per level", () => {
+    const result = nested(12); // 6^12 comparisons without the limit
+    expect(result.incomplete).toBe(true);
+    expect(result.issues.length).toBeGreaterThan(0);
   });
 });

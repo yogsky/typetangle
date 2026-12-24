@@ -1,4 +1,3 @@
-import { writeFileSync } from "node:fs";
 import { afterAll, describe, expect, it } from "vitest";
 import { virtualProgram, explainAll, type Explained } from "../src/explain.ts";
 import { keys } from "./helpers.ts";
@@ -269,5 +268,4 @@ afterAll(() => {
     `\n  TS native explanation chain named ${stats.nativeNamed}/${stats.injected} injected problems (${((100 * stats.nativeNamed) / Math.max(1, stats.injected)).toFixed(0)}%)` +
     `\n  time: TypeScript check ${(t1 - t0).toFixed(0)}ms (${nativeDiagnostics} diagnostics), TypeTangle explain ${(t2 - t1).toFixed(0)}ms for ${explained.length} errors\n`;
   console.log(summary);
-  writeFileSync("/tmp/complex-fuzz-summary.txt", summary);
 });

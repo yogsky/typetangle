@@ -1,7 +1,7 @@
 import ts from "typescript";
 import { typeNames, type TypeNames } from "./names.ts";
 import { join } from "./path.ts";
-import { soleLocation } from "./property.ts";
+import { isTuple, soleLocation } from "./property.ts";
 import { tellsApart, type When } from "./when.ts";
 
 export { join };
@@ -146,7 +146,7 @@ export interface DiffResult {
 
 const MAX_DEPTH = 40;
 /** Upper bound on compared (source, target) pairs, so a pathological generic expansion cannot stall the editor. */
-const MAX_WORK = 30000;
+const MAX_WORK = 150_000;
 /** Past this many missing properties between two named interfaces/classes, report one wrong-type instead of a list. */
 const NAMED_COLLAPSE_AT = 8;
 const MAX_ISSUES = 60;
@@ -169,7 +169,8 @@ export class TypeDiffer {
   private matched = 0;
   private truncated = false;
   private depthLimited = false;
-  private work = 0;
+  /** Pairs compared so far. Shared with every differ this one starts: trying each member of a union, at each level, multiplies. */
+  private budget = { used: 0 };
   /** How many parameter positions deep the comparison is; each one reverses who supplies and who accepts. */
   private inputs = 0;
   private inProgress = new Map<ts.Type, Set<ts.Type>>();
@@ -292,7 +293,7 @@ export class TypeDiffer {
       pairs.push([a, t]);
       labels.push(names[i]);
     });
-    return pairs.length ? { pairs, names: labels, isReference: true, tuple: false } : undefined;
+    return pairs.length ? { pairs, names: labels, isReference: true } : undefined;
   }
 
   /** Pairs up the type arguments of two instantiations of the same generic (alias or interface/class). */
@@ -321,13 +322,8 @@ export class TypeDiffer {
         sArgs = this.checker.getTypeArguments(sRef);
         tArgs = this.checker.getTypeArguments(tRef);
         isReference = true;
-        const isTuple = (sRef.target.objectFlags & ts.ObjectFlags.Tuple) !== 0;
         const transparent = source.symbol?.name === "Promise" || source.symbol?.name === "PromiseLike";
-        names = sArgs.map((_, i) => (isTuple ? `${i}` : transparent ? "" : (sRef.target as ts.GenericType).typeParameters?.[i]?.symbol.name));
-        if (isTuple) {
-          // tuples are indexed, not named: `path[0]`
-          return { pairs: sArgs.map((a, i) => [a, tArgs![i]!] as [ts.Type, ts.Type]), names: names.map((n) => `${n}`), isReference, tuple: true };
-        }
+        names = sArgs.map((_, i) => (transparent ? "" : (sRef.target as ts.GenericType).typeParameters?.[i]?.symbol.name));
       }
     }
     if (!sArgs || !tArgs) return undefined;
@@ -341,7 +337,7 @@ export class TypeDiffer {
       pairs.push([s, t]);
       keptNames.push(names[i]);
     });
-    return { pairs, names: keptNames, isReference, tuple: false };
+    return { pairs, names: keptNames, isReference };
   }
 
   private isFromDefaultLib(t: ts.Type) {
@@ -351,10 +347,6 @@ export class TypeDiffer {
     if (!t.symbol || t.symbol.name.startsWith("__")) return false;
     const decls = t.symbol?.declarations;
     return !!decls?.length && decls.every((d) => this.program.isSourceFileDefaultLibrary(d.getSourceFile()));
-  }
-
-  private isTuple(t: ts.Type): boolean {
-    return !!((t as ts.ObjectType).objectFlags & ts.ObjectFlags.Reference) && !!(((t as ts.TypeReference).target?.objectFlags ?? 0) & ts.ObjectFlags.Tuple);
   }
 
   private arrayElement(t: ts.Type): ts.Type | undefined {
@@ -626,7 +618,7 @@ export class TypeDiffer {
 
   diff(source: ts.Type, target: ts.Type, path: string, depth: number): void {
     if (this.truncated) return;
-    if (++this.work > MAX_WORK) {
+    if (++this.budget.used > MAX_WORK) {
       this.depthLimited = true;
       return;
     }
@@ -696,6 +688,7 @@ export class TypeDiffer {
       const types = this.narrowedByTags(source, target);
       for (const member of candidates) {
         const sub = new TypeDiffer(this.checker, this.program);
+        sub.budget = this.budget;
         sub.inputs = this.inputs;
         sub.cur = this.cur;
         sub.top = this.top;
@@ -703,6 +696,9 @@ export class TypeDiffer {
         sub.node = this.node;
         sub.variants = { source, types: types.includes(member) ? types : [member] };
         sub.diff(source, member, path, depth + 1);
+        if (sub.depthLimited) this.depthLimited = true;
+        // Not looked at for lack of budget: finding nothing wrong with it means nothing.
+        if (sub.depthLimited && !sub.issues.length && best) continue;
         // Which member is the value *meant* to be? Prefer, in order: not the wrong kind of thing entirely, the one its own
         // tag names (`type: "custom"` means the custom variant, however little else fits; TypeScript agrees), the one that
         // shares the most property names with the value (even if mistyped), the one with the smallest fraction wrong.
@@ -729,8 +725,8 @@ export class TypeDiffer {
     const sourceElement = this.arrayElement(source);
     const targetElement = this.arrayElement(target);
     // Tuples: compare element by element. Walking the array's methods instead buries the real problem under dozens of rows.
-    if (this.isTuple(target)) {
-      if (!this.isTuple(source)) return this.leaf(source, target, path);
+    if (isTuple(target)) {
+      if (!isTuple(source)) return this.leaf(source, target, path);
       const tElems = this.checker.getTypeArguments(target as ts.TypeReference);
       const sElems = this.checker.getTypeArguments(source as ts.TypeReference);
       const flags = ((target as ts.TypeReference).target as ts.TupleType).elementFlags;
@@ -750,7 +746,7 @@ export class TypeDiffer {
       if (this.issues.length === before) this.leaf(source, target, path);
       return;
     }
-    if (this.isTuple(source) && targetElement) {
+    if (isTuple(source) && targetElement) {
       this.checker.getTypeArguments(source as ts.TypeReference).forEach((se, i) => this.diff(se, targetElement, `${path}[${i}]`, depth + 1));
       if (this.issues.length === before) this.leaf(source, target, path);
       return;

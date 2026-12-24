@@ -483,7 +483,7 @@ export function explainAll(program: ts.Program, only?: ts.SourceFile): Explained
 }
 
 export function formatReport(e: Explained): string {
-  const { issues, matched, truncated } = e.result;
+  const { issues, matched } = e.result;
   const rows = ordered(issues).map((i: Row) => ({
     label: kindText(i),
     path: pathLabel(i),

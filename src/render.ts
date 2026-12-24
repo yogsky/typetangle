@@ -25,7 +25,8 @@ export const iconSvg = (kind: Issue["kind"]) =>
   `<svg class="ic" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="${ICON_PATH[KIND_ICON_NAME[kind]]}"/></svg>`;
 /** `string | null` says "null", `string | undefined` says "undefined" (never one for the other). */
 export function nullishWord(i: Issue): string {
-  const a = i.actual ?? "";
+  // From the members the checker rejects. The printed type is only for a value that is not a union: it can be cut short, or hold the text "null".
+  const a = i.members?.filter((m) => m.fails).map((m) => m.text).filter((t) => /^(?:null|undefined|void)$/.test(t)).join(" ") || (i.actual ?? "");
   const hasNull = /\bnull\b/.test(a);
   const hasUndef = /\bundefined\b|\bvoid\b/.test(a);
   return hasNull && hasUndef ? "null or undefined" : hasNull ? "null" : "undefined";
@@ -56,10 +57,6 @@ const KIND_INLINE: Record<Issue["kind"], string> = {
   rename: "likely typo",
   "no-property": "not found",
 };
-
-export function plural(n: number, word: string) {
-  return `${n} ${word}${n === 1 ? "" : "s"}`;
-}
 
 /** TypeScript's own message is a wall: a chain of "Types of property ... are incompatible" lines, or just very long. */
 const isWall = (native: string) => native.split("\n").length >= 3 || native.length > 240;
@@ -254,7 +251,6 @@ export function reportExtras(i: Issue): string[] {
   return out;
 }
 
-
 /** The path as shown: root values take their name, and a misnamed parameter property is listed under the name the code reads. */
 export function displayPath(i: Issue): string {
   let path = i.input && i.kind === "rename" ? join(parentPath(i.path), i.expected) : i.path;
@@ -325,7 +321,6 @@ export function clipType(t: string, max = 80): string {
   return t.slice(0, max - 1) + "…";
 }
 
-/** Shortens a long dotted path from the front, at segment boundaries: `….channelOverrides.mutedUntil`. */
 /** `children[].children[].children[].weight` -> `children[]×3.weight`: a recursive structure should not eat the line. */
 export function collapseRuns(p: string): string {
   const segs = p.split(".");
@@ -339,6 +334,7 @@ export function collapseRuns(p: string): string {
   return out.join(".");
 }
 
+/** Shortens a long dotted path in the middle, at segment boundaries: `settings.….channelOverrides.mutedUntil`. */
 export function clipPath(p: string, max = 56): string {
   p = collapseRuns(p);
   if (p.length <= max) return p;
@@ -477,7 +473,9 @@ export const clip = (s: string, max: number) => (s.length > max ? s.slice(0, max
 
 const code = (s: string, max = 80) => {
   const t = clipType(s, max);
-  return t.includes("`") ? `\`\` ${t} \`\`` : `\`${t}\``;
+  if (!t.includes("`")) return `\`${t}\``;
+  const fence = "`".repeat(Math.max(...t.match(/`+/g)!.map((run) => run.length)) + 1); // longer than any run inside, so nothing in a type can end it
+  return `${fence} ${t} ${fence}`;
 };
 
 /** Every character that means something in markdown or HTML, or could start a link, as an entity: safe inside a raw tag. */
@@ -1226,7 +1224,7 @@ const CHAR = 7.4;
 
 function compareCard(group: PanelItem[], uid: () => string): string {
   const item = group[0]!;
-  const { explained: e, codeLine, index, lineAt } = item;
+  const { explained: e, index, lineAt } = item;
   const issues = combined(e.result.issues);
   const others = group.map((g) => combined(g.explained.result.issues));
   const single = issues.length === 1 && !e.result.truncated;
@@ -1366,7 +1364,7 @@ header{display:flex;gap:16px;align-items:baseline;padding:8px 12px 7px}
 .all{padding:2px 12px 8px 44px}
 .goto:hover,.jump:hover,.toggle:hover{text-decoration:underline;text-underline-offset:2px}.goto:hover .t-type,.goto:hover .t-kw,.goto:hover .t-str{color:var(--link)}.goto:hover code,.goto:hover b{color:var(--link)}
 .t-str{color:var(--vscode-debugTokenExpression-string,#ce9178)}.t-num{color:var(--vscode-debugTokenExpression-number,#b5cea8)}.t-bool{color:var(--vscode-debugTokenExpression-boolean,#4e94ce)}.t-nil{color:var(--warn)}
-.alt.similar-name,.alt.typescript{color:var(--dim)}.alt .goto code{color:var(--link)}
+.alt .goto code{color:var(--link)}
 .has{padding:2px 12px}.has summary{color:var(--dim);font-size:11px}.has summary::before{content:"▸ "}.has[open] summary::before{content:"▾ "}
 .has ul{list-style:none;margin:4px 0 2px;padding:0;columns:260px;column-gap:18px}.has li{break-inside:avoid;overflow-wrap:anywhere}
 footer{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:baseline;padding:2px 12px 4px;color:var(--dim);font-size:11px}.acts{display:flex;gap:12px;margin:4px 0}footer .part{margin-top:6px}footer pre{max-height:240px;overflow:auto}.act:hover{color:var(--fg);text-decoration:underline}

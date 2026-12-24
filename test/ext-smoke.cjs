@@ -15,6 +15,7 @@ const messages = [];
 const opened = [];
 let clipboard = "";
 let statusItem;
+let languageItem;
 const commandsRun = [];
 const globals = new Map();
 const storage = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "tt-storage-"));
@@ -27,17 +28,17 @@ const fake = {
   window: {
     activeTextEditor: undefined,
     createOutputChannel: () => ({ appendLine() {}, dispose() {} }),
-    createStatusBarItem: () => (statusItem = { show() { this.shown = true; }, hide() {}, dispose() {} }),
+    createStatusBarItem: () => (statusItem = { show() { this.shown = true; }, hide() { this.shown = false; }, dispose() {} }),
     createTextEditorDecorationType: () => ({ dispose() {} }),
     registerWebviewViewProvider: (id, p) => { reg.view = p; return disp; },
-    onDidChangeActiveTextEditor: () => disp, onDidChangeTextEditorSelection: () => disp,
+    onDidChangeActiveTextEditor: () => disp, onDidChangeTextEditorSelection: (f) => { handlers.selection = f; return disp; },
     showInformationMessage: (m, ...items) => { messages.push(m); if (items.length) prompts.push(m); return Promise.resolve(undefined); }, setStatusBarMessage: (m) => { messages.push(m); },
     showTextDocument: async (d) => { jumps++; fake.window.activeTextEditor = { document: d, selection: { active: new Position(17, 14) }, setDecorations() {} }; },
   },
   workspace: {
     getConfiguration: () => ({ get: (k, d) => (k in settings ? settings[k] : d) }),
     onDidChangeTextDocument: (f) => { handlers.change = f; return disp; }, onDidSaveTextDocument: () => disp, onDidCloseTextDocument: (f) => { handlers.close = f; return disp; }, onDidChangeConfiguration: () => disp,
-    createFileSystemWatcher: () => ({ onDidChange: () => disp, dispose() {} }),
+    createFileSystemWatcher: () => ({ onDidChange: () => disp, onDidCreate: () => disp, onDidDelete: () => disp, dispose() {} }),
     textDocuments: [],
     openTextDocument: async (u) => { assert(u.startsWith(storage), "only the scratch example is opened: " + u); return makeDoc(u); },
     asRelativePath: (u) => path.basename(u.fsPath),
@@ -45,7 +46,10 @@ const fake = {
   commands: { registerCommand: (id, fn) => { reg.commands[id] = fn; return disp; }, executeCommand: (id) => { commandsRun.push(id); } },
   env: { clipboard: { writeText: async (t) => { clipboard = t; } }, openExternal: async (u) => { opened.push(u); } },
   Uri: { parse: (s) => s, file: (s) => s },
-  languages: { registerHoverProvider: (_l, p) => { reg.hover = p; return disp; }, registerCodeLensProvider: (_l, p) => { reg.lens = p; return disp; } },
+  CodeAction: class { constructor(title, kind) { this.title = title; this.kind = kind; } },
+  CodeActionKind: { QuickFix: "quickfix" },
+  languages: { registerCodeActionsProvider: (_l, p, meta) => { reg.actions = p; reg.actionKinds = meta.providedCodeActionKinds; return disp; }, registerHoverProvider: (_l, p) => { reg.hover = p; return disp; }, registerCodeLensProvider: (_l, p) => { reg.lens = p; return disp; }, createLanguageStatusItem: () => (languageItem = { dispose() {} }) },
+  LanguageStatusSeverity: { Information: 0, Warning: 1, Error: 2 },
 };
 const realLoad = Module._load;
 Module._load = function (request, ...rest) { return request === "vscode" ? fake : realLoad.call(this, request, ...rest); };
@@ -81,21 +85,60 @@ const visible = (s) => s.replace(/<[^>]*>/g, "").replace(/\[([^\]]*)\]\([^)]*\)/
   const hover = reg.hover.provideHover(doc, at);
   assert(hover, "hover should exist on the error range");
   const text = visible(hover.contents.value);
-  assert(/8 differences/.test(text), "hover counts the problems");
-  for (const p of ["id", "status", "customer.email", "customer.address.zip", "customer.address.geo.lng", "items[].price", "items[].tags", "meta[key]"]) assert(text.includes(p), `hover lists ${p}`);
+  for (const p of ["8 mismatches", "id", "status", "customer.email", "Actual", "Expected"]) assert(text.includes(p), `hover has ${p}`);
+  assert(/\+5 more/.test(text), "hover counts the rest");
+  assert(hover.contents.value.includes("[Open comparison](command:typetangle.showPanel?"), "and leads to the comparison");
   assert(!reg.hover.provideHover(doc, new Position(2, 4)), "no hover away from errors");
   assert.strictEqual(reg.lens.provideCodeLenses(doc).length, 0, "CodeLens is off by default");
   assert.strictEqual(decorations.at(-1).length, 0, "inline text is off by default");
 
-  let html = ""; let post;
-  const view = { webview: { options: {}, onDidReceiveMessage: (f) => { post = f; return disp; }, set html(v) { html = v; }, get html() { return html; } } };
+  let html = ""; let post; let renders = 0; const sent = [];
+  const view = { webview: { options: {}, onDidReceiveMessage: (f) => { post = f; return disp; }, postMessage: (m) => { sent.push(m); return Promise.resolve(true); }, set html(v) { html = v; renders++; }, get html() { return html; } } };
   reg.view.resolveWebviewView(view);
   assert(/class="card active"/.test(html) && visible(html).includes("customer.address.zip"), "panel renders the active card");
-  assert(/<button type="button" class="jump"/.test(html) && /<button type="button" class="goto"/.test(html), "panel navigation is made of buttons");
+  for (const p of ["id", "status", "customer.email", "customer.address.zip", "customer.address.geo.lng", "items[].price", "items[].tags", "meta[key]"]) assert(html.includes(`title="${p}"`), `panel lists ${p}`);
+  // The report buttons run the same commands the hover links used to.
+  for (const act of ["copy", "report"]) assert(html.includes(`data-act="${act}"`), `panel offers ${act}`);
+  assert(/<button type="button" class="jump"/.test(html) && /<span role="link" tabindex="0" class="goto"/.test(html), "panel navigation can be reached with the keyboard");
   assert(!/<a [^>]*class="(goto|jump)/.test(html), "no href-less links");
   const gen = () => Number(/gen: (\d+)/.exec(html)[1]);
   const oldGen = gen();
   post({ gen: oldGen, line: 25 }); assert.strictEqual(jumps, 1, "a current panel click jumps");
+
+  // Moving the cursor only moves the highlight: the page, and so the scroll position, stays.
+  const before = renders;
+  handlers.selection({ textEditor: { ...editor, selection: { active: new Position(0, 0) } } });
+  assert.strictEqual(renders, before, "no re-render for a cursor move");
+  assert.deepStrictEqual(sent.at(-1), { active: -1, stale: false });
+  assert(!/Open comparison/.test(statusItem.text), "away from errors the status bar counts them");
+  handlers.selection({ textEditor: editor });
+  assert.deepStrictEqual(sent.at(-1), { active: 0, stale: false });
+  assert(/Open comparison/.test(statusItem.text), "on an error it names the way in");
+  const ranBefore = commandsRun.length;
+  post({ gen: gen(), act: "copy", file: doc.fileName, start: doc.offsetAt(new Position(25, 13)) }); await sleep(20);
+  assert(commandsRun.slice(ranBefore).includes("typetangle.copyReport"), "the panel's Copy report button runs the command");
+  // "show all" in a hover opens the panel at that error.
+  const link = /command:typetangle\.showPanel\?([^\s")]+)/.exec(hover.contents.value)[1];
+  await reg.commands["typetangle.showPanel"](...JSON.parse(decodeURIComponent(link)));
+  assert(new RegExp(`const wanted = ${JSON.parse(decodeURIComponent(link))[1]};`).test(html), "the card is revealed");
+  assert(commandsRun.includes("typetangle.panel.focus"));
+
+  // The hover's own "Quick Fix" link: offered beside a TypeScript error that TypeTangle explains, and only there.
+  assert.deepStrictEqual(reg.actionKinds, ["quickfix"]);
+  const tsError = { source: "ts" };
+  const offer = (pos, diagnostics) => reg.actions.provideCodeActions(doc, new Range(pos, pos), { diagnostics }) ?? [];
+  const [action, ...rest] = offer(at, [tsError]);
+  assert(action && rest.length === 0 && /TypeTangle/.test(action.title), "one way in");
+  assert.deepStrictEqual(action.diagnostics, [tsError], "attached to TypeScript's own error, which is left as it is");
+  assert(!action.isPreferred && !action.edit, "it opens a view and changes nothing");
+  assert.strictEqual(offer(at, []).length, 0, "nothing without an error");
+  assert.strictEqual(offer(at, [{ source: "eslint" }]).length, 0, "nothing for other tools' problems");
+  assert.strictEqual(offer(new Position(2, 4), [tsError]).length, 0, "nothing away from explained errors");
+  await reg.commands[action.command.command](...action.command.arguments);
+  assert(new RegExp(`const wanted = ${action.command.arguments[1]};`).test(html), "the action reveals its error");
+  // From the palette or status bar, the error under the cursor is the one revealed.
+  html = ""; fake.window.activeTextEditor = editor; await reg.commands["typetangle.showPanel"]();
+  assert(new RegExp(`const wanted = ${action.command.arguments[1]};`).test(html), "no argument: the error under the cursor");
 
   // Report a problem: the report goes to the clipboard, never into the URL.
   await reg.commands["typetangle.reportIssue"](doc.fileName, doc.offsetAt(new Position(25, 13)));
@@ -110,13 +153,19 @@ const visible = (s) => s.replace(/<[^>]*>/g, "").replace(/\[([^\]]*)\]\([^)]*\)/
   doc.getText = () => original.replace('id: string', 'id: number'); doc.version = 2; doc.isDirty = true;
   handlers.change({ document: doc, contentChanges: [{}] });
   assert(!reg.hover.provideHover(doc, at), "no stale hover while typing");
-  assert(/re-checking/.test(html), "panel says it is re-checking");
+  assert.deepStrictEqual(sent.at(-1), { stale: true }, "panel marks its cards out of date instead of blanking");
+  assert(/Re-checking/.test(html) && /body\.stale \.card\{[^}]*pointer-events:none/.test(html), "and can dim them and make them inert");
   assert.strictEqual(reg.lens.provideCodeLenses(doc).length, 0);
+  assert(/c\.inert = data\.stale/.test(html), "outdated cards leave the tab order too");
+  assert.strictEqual(offer(at, [tsError]).length, 0, "no quick fix while re-checking");
+  const outdated = action.command.arguments, shown = html;
+  await reg.commands["typetangle.showPanel"](...outdated);
+  assert.strictEqual(html, shown, "an action offered before the edit reveals nothing");
   clipboard = ""; await reg.commands["typetangle.copyReport"](doc.fileName, doc.offsetAt(new Position(25, 13)));
   assert.strictEqual(clipboard, "", "no stale report can be copied");
   post({ gen: oldGen, line: 25 }); assert.strictEqual(jumps, 1, "a click on an outdated panel does nothing");
   await sleep(2000);
-  assert(/7 differences/.test(visible(reg.hover.provideHover(doc, at).contents.value)), "re-checked against the edited text");
+  assert(/7 mismatches/.test(visible(html)) && /7 mismatches[\s\S]*\+4 more/.test(visible(reg.hover.provideHover(doc, at).contents.value)), "re-checked against the edited text");
 
   post({ gen: oldGen, line: 25 }); assert.strictEqual(jumps, 1, "still ignored after the re-check");
 
@@ -125,7 +174,33 @@ const visible = (s) => s.replace(/<[^>]*>/g, "").replace(/\[([^\]]*)\]\([^)]*\)/
   handlers.close(doc);
   assert(!reg.hover.provideHover(doc, at), "closed document has no results");
   await sleep(2000);
-  assert(/8 differences/.test(visible(reg.hover.provideHover(doc, at).contents.value)), "back to what is on disk");
+  assert(/8 mismatches/.test(visible(html)) && /\+5 more/.test(visible(reg.hover.provideHover(doc, at).contents.value)), "back to what is on disk");
+
+  // An error TypeScript has said all about: no hover, but the panel, the status bar and the Quick Fix keep it.
+  const plain = makeDoc(path.join(dir, "11-repeats-and-returns.ts"));
+  const onReturn = new Position(6, 4);
+  const plainEditor = { document: plain, selection: { active: onReturn }, setDecorations() {} };
+  fake.window.activeTextEditor = plainEditor;
+  handlers.change({ document: plain, contentChanges: [{}] });
+  await sleep(2000);
+  assert.strictEqual(reg.hover.provideHover(plain, onReturn), undefined, "nothing to add, so no hover");
+  assert(/sceneBounds return value · 4 mismatches/.test(visible(html)) && /class="card active"/.test(html), "the panel has the whole comparison");
+  assert(statusItem.shown && /Open comparison/.test(statusItem.text), "the status bar leads there");
+  const [quiet] = reg.actions.provideCodeActions(plain, new Range(onReturn, onReturn), { diagnostics: [tsError] }) ?? [];
+  assert(quiet, "and so does the Quick Fix");
+  await reg.commands[quiet.command.command](...quiet.command.arguments);
+  assert(new RegExp(`const wanted = ${quiet.command.arguments[1]};`).test(html), "which reveals the card");
+  fake.window.activeTextEditor = editor;
+
+  // One that says all about itself, but not about the rest of its comparison: a line that counts the others.
+  const card = makeDoc(path.join(dir, "04-action-union.ts"));
+  const lineText = fs.readFileSync(card.fileName, "utf8").split("\n")[18];
+  const onId = new Position(18, lineText.indexOf("id:"));
+  fake.window.activeTextEditor = { document: card, selection: { active: onId }, setDecorations() {} };
+  handlers.change({ document: card, contentChanges: [{}] });
+  await sleep(2000);
+  assert(/^2 other issues in `action` · Open comparison/.test(visible(reg.hover.provideHover(card, onId).contents.value)), "the others are counted");
+  fake.window.activeTextEditor = editor;
 
   // A dependency with unsaved changes, then closed without saving, must stop affecting other files.
   const tmp = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "tt-smoke-"));
@@ -137,10 +212,11 @@ const visible = (s) => s.replace(/<[^>]*>/g, "").replace(/\[([^\]]*)\]\([^)]*\)/
   dep.getText = () => "export type T = { a: string; b: string };\n"; dep.version = 2; dep.isDirty = true;
   handlers.change({ document: dep, contentChanges: [{}] });
   await sleep(2000);
-  assert(reg.hover.provideHover(main, onO), "unsaved dependency text is used while it is open");
+  const explains = () => (reg.actions.provideCodeActions(main, new Range(onO, onO), { diagnostics: [tsError] }) ?? []).length === 1;
+  assert(explains(), "unsaved dependency text is used while it is open");
   handlers.close(dep);
   await sleep(2000);
-  assert(!reg.hover.provideHover(main, onO), "discarded dependency text no longer causes errors");
+  assert(!explains(), "discarded dependency text no longer causes errors");
   fs.rmSync(tmp, { recursive: true, force: true });
   fake.window.activeTextEditor = editor;
 
@@ -149,9 +225,11 @@ const visible = (s) => s.replace(/<[^>]*>/g, "").replace(/\[([^\]]*)\]\([^)]*\)/
   handlers.change({ document: doc, contentChanges: [{}] });
   await sleep(2000);
   const lenses = reg.lens.provideCodeLenses(doc);
-  assert.strictEqual(lenses.length, 1); assert(/8 differences/.test(lenses[0].command.title));
+  assert.strictEqual(lenses.length, 1); assert(/8 mismatches/.test(lenses[0].command.title));
+  const [lensFile, lensStart] = lenses[0].command.arguments;
+  assert(lensFile === doc.fileName && lensStart === doc.offsetAt(new Position(25, 13)), "a lens opens its own error, wherever the cursor is");
   const last = decorations.at(-1);
-  assert(last.length === 1 && /8 differences/.test(last[0].renderOptions.after.contentText), "inline text when enabled");
+  assert(last.length === 1 && /8 mismatches/.test(last[0].renderOptions.after.contentText), "inline text when enabled");
 
   // First use: asked once, never again.
   assert.strictEqual(prompts.length, 1, "one welcome on first activation");
@@ -164,16 +242,19 @@ const visible = (s) => s.replace(/<[^>]*>/g, "").replace(/\[([^\]]*)\]\([^)]*\)/
   settings.codeLens = false; settings.inline = false;
   const st = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "tt-status-"));
   for (const [name, source, expected] of [
-    ["clean.ts", "export const a: number = 1;\n", /^\$\(check\) TypeTangle$/],
-    ["simple.ts", "export const a: { x: number } = { x: 'no' };\n", /TS message covers it/],
-    ["other.ts", "export const a = missingName;\n", /not explained/],
+    ["clean.ts", "export const a: number = 1;\n", /No type errors/],
+    ["simple.ts", "export const a: { x: number } = { x: 'no' };\n", /TypeScript's message is enough/],
+    ["other.ts", "export const a = missingName;\n", /1 error here TypeTangle doesn't explain/],
   ]) {
     const file = path.join(st, name); fs.writeFileSync(file, source);
     const d = makeDoc(file);
     fake.window.activeTextEditor = { document: d, selection: { active: new Position(0, 0) }, setDecorations() {} };
     handlers.change({ document: d, contentChanges: [{}] });
     await sleep(1500);
-    assert.match(statusItem.text, expected, name);
+    assert.strictEqual(statusItem.shown, false, `${name}: nothing to open, so nothing in the status bar`);
+    assert.strictEqual(languageItem.text, "TypeTangle is on", `${name}: still visibly on`);
+    assert.match(languageItem.detail, expected, name);
+    assert.strictEqual(languageItem.command.command, "typetangle.tryExample", name);
   }
   assert(/type errors TypeTangle/.test(visible(html)) && html.includes('class="example"'), "panel explains the empty state and offers the example");
 
@@ -184,7 +265,7 @@ const visible = (s) => s.replace(/<[^>]*>/g, "").replace(/\[([^\]]*)\]\([^)]*\)/
   const example = fake.window.activeTextEditor.document;
   assert.strictEqual(path.dirname(example.fileName), storage, "written to extension storage, not a workspace");
   assert(commandsRun.includes("editor.action.showHover"), "hover is opened for the person");
-  assert(/5 differences/.test(visible(reg.hover.provideHover(example, example.positionAt(example.getText().indexOf("data);"))).contents.value)));
+  assert(/more/.test(visible(reg.hover.provideHover(example, example.positionAt(example.getText().indexOf("data);"))).contents.value)), "and has something to say");
   fs.writeFileSync(example.fileName, "// my edits\n");
   fake.workspace.textDocuments = [{ uri: { fsPath: example.fileName }, isDirty: true }];
   await reg.commands["typetangle.tryExample"]();
