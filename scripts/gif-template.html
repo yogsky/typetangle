@@ -91,10 +91,16 @@ body{margin:0;background:#05050f;font-family:Inter,-apple-system,system-ui,sans-
 .r .u{color:#ffd08a;background:#33240a}
 .r .ar{color:#b44cff;font-weight:700}
 .r .tx{color:#a9a9c8}
-.hv.real{background:#252526;border:1px solid #454545;box-shadow:0 4px 14px #000a;color:#ccc;font-size:14px}
+/* What the hover and the panel read from the theme: the values of VS Code's default dark one. */
+:root{--vscode-panel-background:#181818;--vscode-foreground:#ccc;--vscode-editor-foreground:#ccc;--vscode-descriptionForeground:#9d9d9d;--vscode-editorError-foreground:#f14c4c;--vscode-editorInfo-foreground:#59a4f9;--vscode-editorWarning-foreground:#cca700;--vscode-debugTokenExpression-string:#ce9178;--vscode-debugTokenExpression-number:#b5cea8;--vscode-debugTokenExpression-boolean:#4e94ce;--vscode-debugTokenExpression-type:#4a90e2;--vscode-symbolIcon-interfaceForeground:#75beff;--vscode-inputValidation-errorBackground:#5a1d1d;--vscode-textLink-foreground:#4daafc}
+.hv.real{background:#202020;border:1px solid #454545;box-shadow:0 0 22px #19e3ff55,0 4px 14px #000a;color:#ccc;font-size:16px}
+.hv.real .diag{position:relative;height:112px;overflow:hidden;-webkit-mask-image:linear-gradient(transparent,#000 85%)}.hv.real .diag pre{position:absolute;bottom:10px;left:14px;right:14px;opacity:.75}
+.hv.real .md>p:first-child{margin-top:8px}.hv.real td code,.hv.real td a code{background:#2b2b2b;border-radius:3px;padding:1px 5px}.hv.real code strong{font-weight:700}
+.pt{display:flex;gap:26px;padding:0 18px;height:36px;align-items:center;background:#1c1c1c;border-top:1.5px solid #19e3ff66;font:13px Inter,sans-serif;color:#9d9d9d}.pt b{color:#fff;font-weight:500;box-shadow:0 9px 0 -7px #19e3ff}
+.panel{position:absolute;left:0;right:0;top:86px;bottom:0;background:#181818}.panel iframe{border:0;width:100%;height:358px}
 .hv.real .diag{padding:9px 14px;border-bottom:1px solid #454545}
 .hv.real pre{margin:0;white-space:pre-wrap;font:12px/1.45 "DejaVu Sans Mono",Menlo,monospace;color:#ddd}
-.hv.real .md{padding:6px 14px 10px}.hv.real p{margin:4px 0;line-height:1.75}.hv.real a{color:#4daafc;text-decoration:none}.hv.real code{font:12.5px "DejaVu Sans Mono",Menlo,monospace;color:#e6e6e6}
+.hv.real .md{padding:6px 14px 10px}.hv.real p{margin:4px 0;line-height:1.75}.hv.real a{color:#4daafc;text-decoration:none}.hv.real th{text-align:left;font-weight:600}.hv.real th,.hv.real td{padding:5px 22px 5px 0;vertical-align:top}.hv.real code{font:14px "DejaVu Sans Mono",Menlo,monospace;color:#e6e6e6}
 .hide{position:absolute;left:84px;width:850px;padding:14px 18px;border:1.5px dashed #ff4d5e66;border-radius:8px;color:#ff8a96;font:italic 13px Inter,sans-serif;background:#2a0c1488}
 .status{display:flex;align-items:center;gap:16px;height:26px;padding:0 12px;border-radius:0 0 11px 11px;font:12px Inter,sans-serif;color:#fff}
 .without .status{background:#007acc}
@@ -160,7 +166,10 @@ window.setState = function (s) {
     html += `<div class="row${isErr ? " err" : ""}${mc}"><span class="ln">${D.first + idx + 1}</span><span class="code">${body || "&nbsp;"}</span></div>`;
   });
   const top = 10 + (D.errIdx + 1) * 20 + 8;
-  if (s.hover) {
+  if (s.panel) {
+    const page = `<style>:root{${[...document.styleSheets[0].cssRules].find((r) => r.selectorText === ":root").style.cssText}}body{zoom:1.22;overflow:hidden}.card{max-width:none!important}</style>${D.panel}`;
+    html += `<div class="panel"><div class="pt"><span>Problems</span><span>Output</span><span>Terminal</span><b>TypeTangle</b></div><iframe srcdoc="${esc(page).replace(/"/g, "&quot;")}"></iframe></div>`;
+  } else if (s.hover) {
     if (!withTT) {
       const nl = D.native.split("\n");
       const wall = nl.length > 4;
@@ -168,7 +177,7 @@ window.setState = function (s) {
       html += `<div class="hv native${wall ? " wall" : ""}" style="top:${top}px"><div class="blk dump"><pre>${esc(D.native)}</pre><span class="tagx q">Which property is wrong?</span><span class="sticker">🤯</span><span class="tagx">${tag}</span></div></div>`;
       html += `<div class="hide" style="top:${top + (wall ? 318 : s.spot ? 175 : 150)}px">…and ${D.issues.length - 1} more problems are hiding behind this one. TypeScript usually reports one at a time.</div>`;
     } else {
-      html += `<div class="hv real" style="top:${top}px"><div class="diag"><pre>${esc(D.native.split("\n").slice(0, 3).join("\n"))}</pre></div><div class="md">${D.hover}</div></div>`;
+      html += `<div class="hv real" style="top:${top}px"><div class="diag"><pre>${esc(D.native)}</pre></div><div class="md">${D.hover}</div></div>`;
     }
   }
   const edEl = document.getElementById("ed"); edEl.className = "ed" + (s.spot ? " spot" : ""); edEl.innerHTML = html;
@@ -176,9 +185,10 @@ window.setState = function (s) {
   const mode = document.getElementById("mode");
   mode.className = s.mode;
   mode.innerHTML = withTT
-    ? `<div class="lbl">AFTER</div><div class="sub">With TypeTangle · ${s.hover ? D.issues.length : "…"} of ${D.issues.length} problems shown</div>`
+    ? `<div class="lbl">AFTER</div><div class="sub">With TypeTangle · all ${D.issues.length} problems found</div>`
     : `<div class="lbl">BEFORE</div><div class="sub">TypeScript alone · ${s.hover ? 1 : "?"} of ${D.issues.length} problems shown</div>`;
-  document.getElementById("status").innerHTML = withTT ? `<span>🔍 TypeTangle: ${D.nExplained} explained</span><span>TypeScript</span>` : `<span>TypeScript</span>`;
+  document.getElementById("status").innerHTML = withTT ? `<span>🔍 TypeTangle: Open comparison</span><span>TypeScript</span>` : `<span>TypeScript</span>`;
 };
-setState({ mode: "without", hover: false, rows: 0 });
+// A frame of its own for scripts/make-gif.py: gif.html#{"mode":"with",…}
+setState(location.hash ? JSON.parse(decodeURIComponent(location.hash.slice(1))) : { mode: "without", hover: false, rows: 0 });
 </script>
