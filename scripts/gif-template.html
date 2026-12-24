@@ -13,7 +13,7 @@ body{margin:0;background:#05050f;font-family:Inter,-apple-system,system-ui,sans-
 .tag{font-size:12px;color:#8f8fb0;margin-top:3px;letter-spacing:.2px}
 #mode{display:flex;flex-direction:column;align-items:flex-end;gap:2px}
 #mode .lbl{font:700 40px/1 "Space Grotesk",Inter,sans-serif;letter-spacing:3px}
-#mode .sub{font:600 13px Inter,sans-serif;letter-spacing:.3px}
+#mode .sub{font:600 15px Inter,sans-serif;letter-spacing:.3px}
 #mode.without .lbl{color:#ff4d5e;text-shadow:0 0 14px #ff4d5eaa,0 0 34px #ff4d5e66}
 #mode.without .sub{color:#ff8a96}
 #mode.with .lbl{background:linear-gradient(90deg,#19e3ff,#b44cff);-webkit-background-clip:text;color:transparent;filter:drop-shadow(0 0 12px #19e3ffaa)}
@@ -189,15 +189,14 @@ window.setState = function (s) {
     }
   }
   const edEl = document.getElementById("ed"); edEl.className = "ed" + (s.spot ? " spot" : ""); edEl.innerHTML = html;
-  const n = withTT ? D.issues.length : 1;
   const mode = document.getElementById("mode");
   mode.className = s.mode;
   mode.innerHTML = withTT
-    ? `<div class="lbl">AFTER</div><div class="sub">With TypeTangle · all ${D.issues.length} problems found</div>`
-    : `<div class="lbl">BEFORE</div><div class="sub">TypeScript alone · ${s.hover ? 1 : "?"} of ${D.issues.length} problems shown</div>`;
+    ? `<div class="lbl">AFTER</div><div class="sub">All ${D.issues.length} mismatches at a glance.</div>`
+    : `<div class="lbl">BEFORE</div><div class="sub">${D.native.split("\n").length} lines. One problem revealed.</div>`;
   if (s.list) {
-    const errors = D.problems.length, lines = errors + D.problems.reduce((n, p) => n + p.related.length, 0);
-    mode.querySelector(".sub").textContent = withTT ? `With TypeTangle · the same ${errors} errors in one table` : `VS Code's Problems list · ${errors} errors, ${lines} lines to read`;
+    const errors = D.problems.length;
+    mode.querySelector(".sub").textContent = withTT ? `${errors} errors. One clear comparison.` : `${errors} errors buried in text.`;
   }
   document.getElementById("status").innerHTML = withTT ? `<span>🔍 TypeTangle: Open comparison</span><span>TypeScript</span>` : `<span>TypeScript</span>`;
 };
