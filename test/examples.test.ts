@@ -71,6 +71,15 @@ describe("the examples", () => {
   });
 });
 
+it("shows all of the product card's mismatches in the hover, as in the README's picture", () => {
+  const [e, ...more] = explain("08-product-page.tsx");
+  expect(more).toEqual([]);
+  expect(read("08-product-page.tsx")).toContain("<ProductCard {...product} />");
+  const names = [...hoverMarkdown(e!)!.matchAll(/^\|.*?\*\*(\w+)\*\*/gm)].map((m) => m[1]);
+  expect(names).toEqual(["image", "price", "stock"]);
+  expect(hoverMarkdown(e!)).not.toMatch(/…|\+\d+ more/);
+});
+
 /** Each file is about one change to a contract. Making up for it, on the side that was left behind, has to clear every error in the file. */
 describe("adapting to the change clears the file", () => {
   const changes: Record<string, [now: string, then: string][]> = {

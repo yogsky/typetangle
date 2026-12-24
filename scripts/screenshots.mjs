@@ -108,9 +108,9 @@ try {
     return { x: 6, y: top - 9, width: 848, height: b.y + b.height - top + 24 };
   };
 
-  await open("01-order-api.ts", 29);
-  await hover("order);", 360);
-  await shot("ui-hover", await around("interface OrderResponse"));
+  await open("08-product-page.tsx", 29);
+  await hover("ProductCard {...product}", 360);
+  await shot("ui-hover", await around("const ProductSchema"));
   await key("Escape", "Escape", 27);
 
   await open("09-api-errors.tsx", 23);

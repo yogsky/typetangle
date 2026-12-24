@@ -77,7 +77,7 @@ ${opts.bare ? `<div class="ed" style="min-height:${opts.hover ? 120 : 0}px"></di
 
 const out = path.resolve(import.meta.dirname, "../out");
 fs.mkdirSync(out, { recursive: true });
-scene("01-order-api.ts", 0, { hover: true, out: `${out}/ui-hover.html`, bare: true, before: 4, after: 1 });
+scene("08-product-page.tsx", 0, { hover: true, out: `${out}/ui-hover.html`, bare: true, before: 4, after: 1 });
 scene("04-cart-actions.tsx", 0, { hover: false, out: `${out}/ui-panel.html`, before: 3, after: 3 });
 scene("03-button-props.tsx", 0, { hover: true, out: `${out}/ui-react.html`, before: 5, after: 2, focus: "variant=" });
 scene("14-saved-settings.ts", 0, { hover: true, out: `${out}/ui-long.html`, before: 3, after: 1 });

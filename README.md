@@ -16,13 +16,13 @@ When two large types don't match, the answer is somewhere in a long, nested mess
 2. Run **TypeTangle: Try an example** from the Command Palette.
 3. Hover the red squiggle.
 
-There is nothing to configure. It works in `.ts` and `.tsx` files.
+There is nothing to configure. It works in `.ts` and `.tsx` files, with or without React: API responses, configuration, function calls, generics and component props.
 
 ## In the hover
 
-TypeTangle adds a short comparison below TypeScript's message. The part of a union that doesn't fit is marked in place.
+TypeTangle adds a short comparison below TypeScript's message. Here a product from an API is spread into a component written for its older shape. Nested properties are listed by path, and the part of a type that doesn't fit is marked in place.
 
-![VS Code hover on an API response added to a list of orders. TypeScript's message explains the status. Below it TypeTangle shows 4 mismatches, with "refunded" and undefined marked inside their unions.](media/ui-hover.png)
+![VS Code hover on a product card that gets its props from a spread. TypeScript's message explains the image. Below it TypeTangle shows all three mismatches: the image is an object, the price of each variant is a string, and its stock may be null.](media/ui-hover.png)
 
 When only some variants of a union don't fit, it tells you which:
 

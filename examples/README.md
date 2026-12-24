@@ -20,7 +20,7 @@ and hover a squiggle. **Open comparison** shows every explained error of the fil
 | `05-profile-form.tsx` | Shared react-hook-form fields use a newer form model | `Control<A>` against `Control<B>`, down to the fields |
 | `06-app-config.ts` | Settings moved from environment variables to a typed file | A large object literal, with a key under its old name |
 | `07-google-scopes.ts` | The app may only request narrower OAuth scopes | Long string literals |
-| `08-product-page.tsx` | The shop API changed images, prices and stock | React props fed from a zod schema |
+| `08-product-page.tsx` | The shop API changed images, prices and stock | Props that arrive through a spread, typed by a zod schema |
 | `09-api-errors.tsx` | The API client returns more kinds of errors | Which variants of a union fail, and which members of one |
 | `10-session-moved.ts` | A session object was regrouped | "Property does not exist": where it is now, a similar name, or when it exists |
 | `11-analytics-events.ts` | An analytics client was upgraded | One mistake on three lines; a wrong `return` |

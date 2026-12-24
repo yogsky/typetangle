@@ -122,13 +122,13 @@ exports[`the examples > 07-google-scopes.ts 1`] = `
 exports[`the examples > 08-product-page.tsx 1`] = `
 {
   "typescript": [
-    "30 TS2322",
+    "29 TS2322",
   ],
   "typetangle": {
-    "30: <ProductCard> · 3 mismatches": [
-      "product.image: { url: string; alt: string; } -> string",
-      "product.variants[].price: string -> number",
-      "product.variants[].stock: number | null -> number",
+    "29: <ProductCard> · 3 mismatches": [
+      "image: { url: string; alt: string; } -> string",
+      "variants[].price: string -> number",
+      "variants[].stock: number | null -> number",
     ],
   },
 }
