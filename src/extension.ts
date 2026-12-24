@@ -322,7 +322,10 @@ export function activate(context: vscode.ExtensionContext) {
           projectTs && minor(projectTs) !== minor(ts.version)
             ? `\n\n_Checked with TypeScript ${ts.version}; this project uses ${projectTs}, so results can rarely differ._`
             : "";
-        const md = new vscode.MarkdownString(hoverMarkdown(hit, offset) + versionNote);
+        // Nothing to add to TypeScript's message: no hover. The panel, the status bar and the Quick Fix still have the error.
+        const added = hoverMarkdown(hit, offset);
+        if (!added) return undefined;
+        const md = new vscode.MarkdownString(added + versionNote);
         md.supportHtml = true;
         md.supportThemeIcons = true;
         md.isTrusted = { enabledCommands: ["typetangle.showPanel", "typetangle.goto", "typetangle.copyReport", "typetangle.reportIssue"] };

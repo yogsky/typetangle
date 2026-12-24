@@ -31,6 +31,8 @@ export interface UnionGroup {
   /** How many members the union has, including the ones that fit or fail differently. */
   size: number;
   members: UnionMember[];
+  /** The one property of the required object whose type is this very union: the value belongs in there. */
+  fits?: string;
 }
 
 /** A property that exists (or might be meant) where the code asked for one that does not. */
@@ -66,12 +68,15 @@ export interface Issue {
   source?: Loc;
   /** The top-level property this problem sits under (for jumping from a group heading). */
   parent?: { source?: Loc; target?: Loc };
-  /** The whole property (name and value) in the user's code that this problem belongs to; filled in by explainAll so a hover anywhere on it finds the problem. */
-  scope?: { start: number; end: number };
   /** The members that are themselves the mismatched value. */
   union?: UnionGroup;
   /** The members that each contain this same problem somewhere inside (`id` wrong in two of three shapes). */
   within?: UnionGroup;
+  /**
+   * Which variants of the value's union this was found in, when that is all that sets the row apart from another one about
+   * the same property. `at` is where the union is; rows are only comparable when it is the same.
+   */
+  variant?: { at: string; size: number; labels: string[] };
   /** `missing` only: properties on the value whose names resemble this one but whose types do not fit. Not a claim that they are related. */
   lookalikes?: string[];
   /** The unabbreviated types, so two different ones that both shorten to `{…}` are never grouped. */
@@ -81,7 +86,12 @@ export interface Issue {
   /** Where else the property is. On a `missing` row it is a single "same-name" place whose type fits (checked, see `soleLocation`). */
   alternatives?: Alternative[];
   /** `no-property` on a union only: which members do and do not have the property. */
-  onMembers?: { has: string[]; lacks: string[] };
+  onMembers?: {
+    has: string[];
+    lacks: string[];
+    /** `ok === true`: a condition that is true for exactly the members that have the property. Absent when there is none. */
+    when?: string;
+  };
 }
 
 export function locOf(sym: ts.Symbol | undefined): Loc | undefined {
@@ -473,7 +483,11 @@ export class TypeDiffer {
     const named = source.aliasSymbol ?? source.symbol;
     const name = named && !named.name.startsWith("__") && named.name !== "boolean" ? named.name : undefined;
     const decl = name ? this.declaredAt(named) : undefined;
-    for (const { issue, self, members } of groups.values()) {
+    for (const { issue: found, self, members } of groups.values()) {
+      // Found inside a union within a variant: which variants it applies to takes more than one list to say.
+      const { variant: inner, ...rest } = found;
+      const plain = !self && size > 1 && !inner && !found.within && (!found.note || found.note.startsWith("when "));
+      const issue: Issue = plain ? { ...rest, variant: { at: path, size, labels: members.map((m) => m.short ?? m.label) } } : rest;
       // One failing member of a larger union is still a union that partly fails: "actual" has to stay the whole type.
       if (members.length === 1 && !(self && size > 1)) {
         // A problem inside one member only: say which one, or the path reads as if it applied to all of them.
@@ -484,7 +498,8 @@ export class TypeDiffer {
       }
       const shared = issue.note?.startsWith("when ") ? undefined : issue.note;
       const type = this.checker.typeToString(source, undefined, ts.TypeFormatFlags.NoTruncation);
-      const group: UnionGroup = { ...(name ? { name } : {}), ...(decl ? { decl } : {}), type, size, members };
+      const fits = self && name ? this.belongsIn(source, target) : undefined;
+      const group: UnionGroup = { ...(name ? { name } : {}), ...(decl ? { decl } : {}), type, size, members, ...(fits ? { fits } : {}) };
       // A problem deeper in may already carry its own group of values: that one stays, this one goes beside it.
       const grouped: Issue = self ? { ...issue, union: group } : { ...issue, within: group };
       if (shared) grouped.note = shared;
@@ -493,6 +508,13 @@ export class TypeDiffer {
       if (self) grouped.actual = members.map((m) => m.label).join(" | ");
       this.push(grouped);
     }
+  }
+
+  /** The only property of `target` whose type is exactly this one. */
+  private belongsIn(source: ts.Type, target: ts.Type): string | undefined {
+    if (target.isUnion() || !this.isObjectLike(target) || this.isFromDefaultLib(target)) return undefined;
+    const homes = this.checker.getPropertiesOfType(target).filter((p) => this.checker.getNonNullableType(this.checker.getTypeOfSymbol(p)) === source);
+    return homes.length === 1 ? homes[0]!.name : undefined;
   }
 
   /** A new finding, marked with the direction it was found in. `push` alone only re-files ones already marked. */
@@ -641,12 +663,15 @@ export class TypeDiffer {
         const names = this.checker.getPropertiesOfType(member).filter((p) => sourceNames.has(p.name)).length;
         const wrongKind = sub.issues.some((i) => i.path === path && i.kind === "wrong-type") ? 1 : 0;
         const wrong = sub.issues.reduce((n, i) => n + weight(i), 0); // grouping must not make a member look closer than it is
-        const rank = [wrongKind, this.wrongTags(source, member, candidates), -names / Math.max(1, sourceNames.size), wrong / Math.max(1, wrong + sub.matched), wrong];
+        // What the tags rule out comes before all of that: a variant can look like another kind of thing only because so much of it is missing.
+        const rank = [types.includes(member) ? 0 : 1, wrongKind, this.wrongTags(source, member, candidates), -names / Math.max(1, sourceNames.size), wrong / Math.max(1, wrong + sub.matched), wrong];
         const better = !best || rank.some((v, i) => (v !== best!.rank[i] ? v < best!.rank[i]! : false) && rank.slice(0, i).every((u, j) => u === best!.rank[j]));
         if (better) best = { member, sub, rank };
       }
       if (!best || best.sub.issues.length === 0) return this.leaf(source, target, path, note);
-      const label = candidates.length > 1 ? `closest match (1 of ${candidates.length}): ${this.memberLabel(best.member)}` : undefined;
+      // Named by its own tag, or only the nearest guess: the reader has to be able to tell which.
+      const tag = candidates.length > 1 && types.length === 1 && types[0] === best.member ? this.tagLabel(source, best.member, candidates) : undefined;
+      const label = tag ? `matching variant: ${tag}` : candidates.length > 1 ? `closest match (1 of ${candidates.length}): ${this.memberLabel(best.member)}` : undefined;
       for (const issue of best.sub.issues) this.push({ ...issue, note: issue.note ?? label });
       this.matched += best.sub.matched;
       return;
@@ -708,6 +733,19 @@ export class TypeDiffer {
     }
 
     return this.leaf(source, target, path, note);
+  }
+
+  /** `type "user/login"`: the literal of the value that this member takes and another one does not. */
+  private tagLabel(source: ts.Type, member: ts.Type, candidates: ts.Type[]): string | undefined {
+    const takes = (t: ts.Type, name: string, value: ts.Type) => {
+      const p = this.checker.getPropertyOfType(t, name);
+      return p && this.ok(value, this.checker.getTypeOfSymbol(p));
+    };
+    for (const p of this.checker.getPropertiesOfType(source)) {
+      const value = this.checker.getTypeOfSymbol(p);
+      if (value.flags & ts.TypeFlags.Unit && takes(member, p.name, value) && candidates.some((c) => takes(c, p.name, value) === false)) return `${p.name} ${this.checker.typeToString(value)}`;
+    }
+    return undefined;
   }
 
   /** How many of the value's literal properties rule this member out while fitting another one. */

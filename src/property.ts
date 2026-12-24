@@ -256,6 +256,35 @@ function alternativesFor(program: ts.Program, type: ts.Type, name: string, nativ
   return out;
 }
 
+/**
+ * `ok === true`: a test that holds for every member in `has` and for none in `lacks`. It needs a property that all of them
+ * always carry with literal values, and the values must not overlap; otherwise the statement would be false for some value.
+ */
+function tellsApart(checker: ts.TypeChecker, has: ts.Type[], lacks: ts.Type[]): string | undefined {
+  const literal = ts.TypeFlags.StringLiteral | ts.TypeFlags.NumberLiteral | ts.TypeFlags.BooleanLiteral;
+  /** By value at run time, so an enum member and the number it stands for count as the same. */
+  const values = (t: ts.Type, name: string): Map<string, string> | undefined => {
+    const sym = checker.getPropertyOfType(t, name);
+    if (!sym || sym.flags & ts.SymbolFlags.Optional) return undefined;
+    const type = checker.getTypeOfSymbol(sym);
+    const each = type.isUnion() ? type.types : [type];
+    if (!each.every((m) => m.flags & literal)) return undefined;
+    return new Map(each.map((m) => [m.isStringLiteral() || m.isNumberLiteral() ? JSON.stringify(m.value) : checker.typeToString(m), checker.typeToString(m)]));
+  };
+  if (!has.length || !lacks.length) return undefined;
+  for (const { name } of checker.getPropertiesOfType(has[0]!)) {
+    const [mine, theirs] = [has, lacks].map((list) => {
+      const all = list.map((t) => values(t, name));
+      return all.every((v) => v !== undefined) ? new Map(all.flatMap((v) => [...v!])) : undefined;
+    });
+    if (!mine || !theirs || [...mine.keys()].some((k) => theirs.has(k))) continue;
+    const label = join("", name);
+    if (mine.size <= 2) return `${label} === ${[...mine.values()].join(" or ")}`;
+    if (theirs.size === 1) return `${label} !== ${[...theirs.values()][0]}`;
+  }
+  return undefined;
+}
+
 /** One missing property. Returns undefined when TypeTangle would have nothing beyond TypeScript's own sentence. */
 export function missingProperty(program: ts.Program, access: PropertyAccess, native: string, info: ObjectInfo): Issue | undefined {
   const checker = program.getTypeChecker();
@@ -265,10 +294,10 @@ export function missingProperty(program: ts.Program, access: PropertyAccess, nat
   let onMembers: Issue["onMembers"];
   if (type.isUnion()) {
     const differ = new TypeDiffer(checker, program);
-    const has: string[] = [];
-    const lacks: string[] = [];
-    for (const m of type.types) (checker.getPropertyOfType(m, access.name) ? has : lacks).push(differ.unionLabel(m));
-    if (has.length) onMembers = { has, lacks };
+    const having = type.types.filter((m) => checker.getPropertyOfType(m, access.name));
+    const lacking = type.types.filter((m) => !having.includes(m));
+    const when = tellsApart(checker, having, lacking);
+    if (having.length) onMembers = { has: having.map((m) => differ.unionLabel(m)), lacks: lacking.map((m) => differ.unionLabel(m)), ...(when ? { when } : {}) };
   }
   if (!info.props.length && !alternatives.length && !onMembers) return undefined;
   return { path: access.name, kind: "no-property", expected: info.label, ...(alternatives.length ? { alternatives } : {}), ...(onMembers ? { onMembers } : {}) };

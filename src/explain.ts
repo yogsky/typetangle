@@ -1,8 +1,9 @@
 import path from "node:path";
 import ts from "typescript";
-import { TypeDiffer, type DiffResult, type Issue } from "./diff.ts";
+import { TypeDiffer, join, locOf, type DiffResult, type Issue } from "./diff.ts";
+import { toldBy, type Told } from "./native.ts";
 import { describeObject, missingProperty, propertyAccessAt, type ObjectInfo, type PropertyAccess } from "./property.ts";
-import { displayPath, headline, kindText, matchedPhrase, noteOf, ordered, plainDetail, type Row, reportExtras, sitesPhrase, wrapList, lookalikeText } from "./render.ts";
+import { headline, kindText, matchedPhrase, noteOf, ordered, pathLabel, plainDetail, type Row, reportExtras, sitesPhrase, wrapList, lookalikeText, type Seg } from "./render.ts";
 
 const root = () => path.resolve(import.meta.dirname, "..");
 
@@ -45,6 +46,17 @@ export interface Subject {
   code?: string;
 }
 
+/** One TypeScript diagnostic: where it is, what it says, and which part of the compared value it is about. */
+export interface DiagnosticRange {
+  start: number;
+  length: number;
+  told: Told;
+  /** Its message, flattened. */
+  native: string;
+  /** The property its squiggle is on, as a path within the compared value (`server.tls`). Absent when it is about the whole value. */
+  path?: string;
+}
+
 export interface Explained {
   subject?: Subject;
   /** Absolute path of the file the error is in. */
@@ -53,7 +65,7 @@ export interface Explained {
   start: number;
   length: number;
   /** Every TypeScript diagnostic range that this one explanation covers (several errors on a statement share it). */
-  ranges: { start: number; length: number }[];
+  ranges: DiagnosticRange[];
   file: string;
   line: number;
   /** TypeScript's own message, flattened. */
@@ -63,27 +75,13 @@ export interface Explained {
   overloaded: boolean;
   /** What the problems hang off, when it has a name: `settings: Settings` for a declaration, `<Button>` for a JSX element. */
   rootLabel?: string;
+  /** The same label in pieces, with the types it names resolved to their declarations. */
+  rootSegs?: Seg[];
   result: DiffResult;
   /** Lines that share this one explanation (the same mismatch, or the same type lacking properties). Only set when there are several. */
   sites?: { start: number; line: number }[];
   /** Set for missing-property errors: the type the properties were asked of. */
   object?: ObjectInfo;
-}
-
-/** The enclosing property (`key: value`) or JSX attribute of a location in this file, so a problem can be found from anywhere on it. */
-function scopeOf(sf: ts.SourceFile, loc: { file: string; start: number } | undefined): { start: number; end: number } | undefined {
-  if (!loc || loc.file !== sf.fileName) return undefined;
-  let deepest: ts.Node | undefined;
-  const visit = (n: ts.Node) => {
-    if (n.getStart(sf) <= loc.start && loc.start < n.getEnd()) {
-      deepest = n;
-      ts.forEachChild(n, visit);
-    }
-  };
-  visit(sf);
-  let n = deepest;
-  while (n && !(ts.isPropertyAssignment(n) || ts.isShorthandPropertyAssignment(n) || ts.isJsxAttribute(n))) n = n.parent;
-  return n ? { start: n.getStart(sf), end: n.getEnd() } : undefined;
 }
 
 function rootLabelOf(anchor: ts.Node): string | undefined {
@@ -92,6 +90,60 @@ function rootLabelOf(anchor: ts.Node): string | undefined {
   if (p && ts.isVariableDeclaration(p) && ts.isIdentifier(p.name)) return p.type ? `${p.name.text}: ${p.type.getText()}` : p.name.text;
   if (p && ts.isReturnStatement(p)) return "return value";
   return undefined;
+}
+
+/** A written type in pieces: every name in it that the checker resolves to a type, and the text between. */
+function typeSegs(program: ts.Program, type: ts.TypeNode): Seg[] {
+  const checker = program.getTypeChecker();
+  const sf = type.getSourceFile();
+  const out: Seg[] = [];
+  let last = type.getStart(sf);
+  const until = (end: number) => {
+    if (end > last) out.push({ code: sf.text.slice(last, end) });
+  };
+  const visit = (n: ts.Node): void => {
+    const p = n.parent;
+    const names = ts.isIdentifier(n) && ((ts.isTypeReferenceNode(p) && p.typeName === n) || (ts.isQualifiedName(p) && p.right === n && ts.isTypeReferenceNode(p.parent)));
+    if (!names) return ts.forEachChild(n, visit);
+    let symbol = checker.getSymbolAtLocation(n);
+    if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
+    const decl = symbol && symbol.flags & ts.SymbolFlags.Type ? symbol.declarations?.[0] : undefined;
+    if (!decl) return; // not resolved: it stays plain text
+    until(n.getStart(sf));
+    // TypeScript's own library types are types too, but nobody wants to be taken to lib.d.ts.
+    const at = program.isSourceFileDefaultLibrary(decl.getSourceFile()) ? undefined : locOf(symbol);
+    out.push({ code: n.getText(sf), tone: "type", ...(at ? { at } : {}) });
+    last = n.getEnd();
+  };
+  visit(type);
+  until(type.getEnd());
+  return out;
+}
+
+function rootSegsOf(program: ts.Program, anchor: ts.Node): Seg[] | undefined {
+  const p = anchor.parent;
+  if (!p || !ts.isVariableDeclaration(p) || !ts.isIdentifier(p.name) || !p.type) return undefined;
+  const [first, ...rest] = typeSegs(program, p.type);
+  // Plain text next to plain text is one piece.
+  return first && typeof first === "object" && "code" in first && !first.tone ? [{ code: `${p.name.text}: ${first.code}` }, ...rest] : [{ code: `${p.name.text}: ` }, first!, ...rest];
+}
+
+/** Where a node is inside the compared value: `server.tls`, `roles[0]`. Undefined when it is not inside it, or is all of it. */
+function pathWithin(node: ts.Node, anchor: ts.Node): string | undefined {
+  const parts: (string | number)[] = [];
+  let n = node;
+  for (; n !== anchor; n = n.parent) {
+    if (!n.parent) return undefined;
+    if (ts.isPropertyAssignment(n) || ts.isShorthandPropertyAssignment(n)) parts.unshift(ts.isComputedPropertyName(n.name) ? n.name.expression.getText() : ts.isPrivateIdentifier(n.name) ? n.name.getText() : n.name.text);
+    else if (ts.isJsxAttribute(n)) parts.unshift(n.name.getText());
+    else if (ts.isArrayLiteralExpression(n.parent)) parts.unshift(n.parent.elements.indexOf(n as ts.Expression));
+  }
+  return parts.reduce<string>((path, x) => (typeof x === "number" ? `${path}[${x}]` : join(path, x)), "") || undefined;
+}
+
+function rangeOf(d: ts.Diagnostic, at?: { node: ts.Node; anchor: ts.Node }): DiagnosticRange {
+  const path = at && pathWithin(at.node, at.anchor);
+  return { start: d.start!, length: d.length!, told: toldBy(d.messageText, d.code), native: ts.flattenDiagnosticMessageText(d.messageText, "\n"), ...(path ? { path } : {}) };
 }
 
 const oneLine = (text: string, max: number) => {
@@ -303,7 +355,7 @@ function addMissingProperty(program: ts.Program, sf: ts.SourceFile, d: ts.Diagno
   }
   if (card!.rootLabel !== access.subject) delete card!.rootLabel; // asked of several expressions: name none of them
   issue.uses!.push({ start, length, line });
-  card!.ranges.push({ start, length });
+  card!.ranges.push(rangeOf(d));
   addSite(card!, start, line);
 }
 
@@ -350,7 +402,7 @@ export function explainAll(program: ts.Program, only?: ts.SourceFile): Explained
       if (!p) continue;
       const prior = done.get(p.anchor);
       if (prior) {
-        prior.ranges.push({ start: d.start, length: d.length });
+        prior.ranges.push(rangeOf(d, { node, anchor: p.anchor }));
         continue;
       }
       if (!p.run && checker.isTypeAssignableTo(p.source, p.target)) continue;
@@ -361,14 +413,13 @@ export function explainAll(program: ts.Program, only?: ts.SourceFile): Explained
         if (!native.includes(targetText.slice(0, 60))) continue;
       }
       const result = p.run ? p.run() : TypeDiffer.run(program, p.source, p.target, p.root, p.anchor);
-      for (const i of result.issues) i.scope = scopeOf(sf, i.source) ?? scopeOf(sf, i.parent?.source);
       // Nothing to add over TypeScript's own message (the cause is outside what TypeTangle compares): stay silent rather than show an empty report.
       if (result.issues.length === 0) continue;
       const line = sf.getLineAndCharacterOfPosition(d.start).line + 1;
       const key = `${sf.fileName}:${line}:${result.issues.map((i) => `${i.path}|${i.kind}|${i.expected}|${i.actual}`).join(";")}`;
       const twin = seen.get(key);
       if (twin) {
-        twin.ranges.push({ start: d.start, length: d.length });
+        twin.ranges.push(rangeOf(d, { node, anchor: p.anchor }));
         done.set(p.anchor, twin);
         continue;
       }
@@ -378,7 +429,7 @@ export function explainAll(program: ts.Program, only?: ts.SourceFile): Explained
       const again = sameFindingKey(sf.fileName, p, result.issues, subject);
       const same = repeated.get(again);
       if (same) {
-        same.ranges.push({ start: d.start, length: d.length });
+        same.ranges.push(rangeOf(d, { node, anchor: p.anchor }));
         addSite(same, d.start, line);
         if (same.rootLabel !== rootLabelOf(p.anchor)) delete same.rootLabel;
         // Several different values: a heading that names one of them would be wrong about the rest.
@@ -391,17 +442,19 @@ export function explainAll(program: ts.Program, only?: ts.SourceFile): Explained
         continue;
       }
       const rootLabel = rootLabelOf(p.anchor);
+      const rootSegs = rootSegsOf(program, p.anchor);
       const entry: Explained = {
         fileName: sf.fileName,
         start: d.start,
         length: d.length,
-        ranges: [{ start: d.start, length: d.length }],
+        ranges: [rangeOf(d, { node, anchor: p.anchor })],
         file: path.basename(sf.fileName),
         line,
         native: ts.flattenDiagnosticMessageText(d.messageText, "\n"),
         code: d.code,
         overloaded: d.code === 2769,
         ...(rootLabel ? { rootLabel } : {}),
+        ...(rootSegs ? { rootSegs } : {}),
         ...(subject ? { subject } : {}),
         result,
       };
@@ -418,7 +471,7 @@ export function formatReport(e: Explained): string {
   const { issues, matched, truncated } = e.result;
   const rows = ordered(issues).map((i: Row) => ({
     label: kindText(i),
-    path: displayPath(i),
+    path: pathLabel(i),
     detail: plainDetail(i),
     note: [noteOf(i), i.also, lookalikeText(i)].filter(Boolean).join(" · "),
     extras: reportExtras(i),
