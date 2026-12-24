@@ -1,7 +1,8 @@
 import path from "node:path";
 import ts from "typescript";
 import { TypeDiffer, type DiffResult, type Issue } from "./diff.ts";
-import { displayPath, kindText, matchedPhrase, noteOf, plainDetail } from "./render.ts";
+import { describeObject, missingProperty, propertyAccessAt, type ObjectInfo, type PropertyAccess } from "./property.ts";
+import { displayPath, headline, kindText, matchedPhrase, noteOf, ordered, plainDetail, type Row, reportExtras, sitesPhrase, wrapList, lookalikeText } from "./render.ts";
 
 const root = () => path.resolve(import.meta.dirname, "..");
 
@@ -33,7 +34,19 @@ export function virtualProgram(files: Record<string, string>): { program: ts.Pro
   return { program: ts.createProgram(fileNames, COMPILER_OPTIONS, host), fileNames };
 }
 
+/** What a value with no property path of its own is called, and where it was handed over. */
+export interface Subject {
+  kind: "argument" | "return" | "variable";
+  /** Its name in a row: the parameter, variable or function. */
+  name: string;
+  /** How a heading says it; a `code` part is set as code. */
+  title: (string | { code: string })[];
+  /** The code that hands the value over, when the name alone does not place it. */
+  code?: string;
+}
+
 export interface Explained {
+  subject?: Subject;
   /** Absolute path of the file the error is in. */
   fileName: string;
   /** Range of the TypeScript diagnostic (character offsets). */
@@ -51,6 +64,10 @@ export interface Explained {
   /** What the problems hang off, when it has a name: `settings: Settings` for a declaration, `<Button>` for a JSX element. */
   rootLabel?: string;
   result: DiffResult;
+  /** Lines that share this one explanation (the same mismatch, or the same type lacking properties). Only set when there are several. */
+  sites?: { start: number; line: number }[];
+  /** Set for missing-property errors: the type the properties were asked of. */
+  object?: ObjectInfo;
 }
 
 /** The enclosing property (`key: value`) or JSX attribute of a location in this file, so a problem can be found from anywhere on it. */
@@ -73,6 +90,46 @@ function rootLabelOf(anchor: ts.Node): string | undefined {
   if (ts.isJsxOpeningElement(anchor) || ts.isJsxSelfClosingElement(anchor)) return `<${anchor.tagName.getText()}>`;
   const p = anchor.parent;
   if (p && ts.isVariableDeclaration(p) && ts.isIdentifier(p.name)) return p.type ? `${p.name.text}: ${p.type.getText()}` : p.name.text;
+  if (p && ts.isReturnStatement(p)) return "return value";
+  return undefined;
+}
+
+const oneLine = (text: string, max: number) => {
+  const flat = text.replace(/\s+/g, " ");
+  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+};
+
+/** Names the compared value from the syntax and the resolved signature. A name is never made up: without one it is "argument 2". */
+function subjectOf(checker: ts.TypeChecker, anchor: ts.Node): Subject | undefined {
+  // An element's wrong props are about that element (`<UserCard>`), not about whatever returns or receives it.
+  if (ts.isJsxOpeningLikeElement(anchor) || ts.isJsxElement(anchor) || ts.isJsxAttributes(anchor)) return undefined;
+  let node = anchor;
+  // `(x)`, `a ? x : y` and `a ?? x` hand their value on: what matters is where it ends up.
+  const passesOn = (up: ts.Node) =>
+    ts.isParenthesizedExpression(up) ||
+    (ts.isConditionalExpression(up) && up.condition !== node) ||
+    (ts.isBinaryExpression(up) && [ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken].includes(up.operatorToken.kind));
+  while (node.parent && passesOn(node.parent)) node = node.parent;
+  const p = node.parent;
+  if (!p) return undefined;
+  if ((ts.isCallExpression(p) || ts.isNewExpression(p)) && p.arguments?.includes(node as ts.Expression)) {
+    const index = p.arguments.indexOf(node as ts.Expression);
+    const params = checker.getResolvedSignature(p)?.getParameters() ?? [];
+    const last = params[params.length - 1]?.valueDeclaration;
+    const rest = !!last && ts.isParameter(last) && !!last.dotDotDotToken && index >= params.length - 1;
+    const decl = rest ? last : params[index]?.valueDeclaration;
+    const param = decl && ts.isParameter(decl) && ts.isIdentifier(decl.name) && decl.name.text !== "this" ? decl.name.text : undefined;
+    const name = param === undefined ? `argument ${index + 1}` : rest ? `${param}[${index - (params.length - 1)}]` : param;
+    const fn = oneLine(p.expression.getText(), 40);
+    return { kind: "argument", name, title: [...(param === undefined ? [`argument ${index + 1}`] : ["argument ", { code: name }]), " of ", { code: fn }], code: oneLine(p.getText(), 90) };
+  }
+  const fn = ts.isReturnStatement(p) ? (ts.findAncestor(p, ts.isFunctionLike) as ts.FunctionLikeDeclaration | undefined) : ts.isArrowFunction(p) && p.body === node ? p : undefined;
+  if (fn) {
+    const owner = fn.parent && (ts.isVariableDeclaration(fn.parent) || ts.isPropertyAssignment(fn.parent)) ? fn.parent.name : undefined;
+    const own = (fn.name ?? owner)?.getText();
+    return { kind: "return", name: "return value", title: own ? [{ code: own }, " return value"] : ["return value"] };
+  }
+  if (ts.isVariableDeclaration(p) && ts.isIdentifier(p.name)) return { kind: "variable", name: p.name.text, title: [{ code: p.name.text }] };
   return undefined;
 }
 
@@ -80,6 +137,8 @@ function deepestNodeAt(sf: ts.SourceFile, start: number, length: number): ts.Nod
   let found: ts.Node | undefined;
   const visit = (n: ts.Node) => {
     if (n.getStart(sf) === start && n.getEnd() === start + length) found = n; // keep the deepest match
+    // A wrong `return value` is reported on the `return` keyword alone, which is not a node of its own.
+    else if (ts.isReturnStatement(n) && n.getStart(sf) === start && length === "return".length) found = n;
     if (n.getStart(sf) <= start && n.getEnd() >= start + length) ts.forEachChild(n, visit);
   };
   visit(sf);
@@ -173,6 +232,8 @@ function resolvePair(program: ts.Program, node: ts.Node): Pair | undefined {
     return { anchor: jsx, source: propsType, target: propsType, root: "", run };
   }
 
+  if (ts.isReturnStatement(node)) return returnPair(checker, node);
+
   const parent = node.parent;
   if (ts.isVariableDeclaration(parent) && parent.name === node && parent.initializer) {
     const init = climbLiteral(parent.initializer) as ts.Expression;
@@ -189,17 +250,102 @@ function resolvePair(program: ts.Program, node: ts.Node): Pair | undefined {
   return undefined;
 }
 
+/** `return value` against the function's declared (or contextual) return type. */
+function returnPair(checker: ts.TypeChecker, node: ts.ReturnStatement): Pair | undefined {
+  const value = node.expression;
+  const fn = ts.findAncestor(node, ts.isFunctionLike) as ts.FunctionLikeDeclaration | undefined;
+  if (!value || !fn || fn.asteriskToken) return undefined;
+  let target = fn.type ? checker.getTypeFromTypeNode(fn.type) : checker.getContextualType(value);
+  let source: ts.Type | undefined = checker.getTypeAtLocation(value);
+  if (ts.getCombinedModifierFlags(fn) & ts.ModifierFlags.Async) {
+    target = target && checker.getAwaitedType(target);
+    source = checker.getAwaitedType(source);
+  }
+  return target && source ? { anchor: value, source, target, root: "" } : undefined;
+}
+
+/**
+ * Adds a missing-property error to the card for its type, so one change to a type that breaks twenty uses reads as one
+ * card with a few properties, each listing its lines, rather than twenty separate messages.
+ */
+function addMissingProperty(program: ts.Program, sf: ts.SourceFile, d: ts.Diagnostic, access: PropertyAccess, cards: Map<ts.Type, Explained>, out: Explained[]) {
+  const start = d.start!;
+  const length = d.length!;
+  const line = sf.getLineAndCharacterOfPosition(start).line + 1;
+  const native = ts.flattenDiagnosticMessageText(d.messageText, "\n");
+  let card = cards.get(access.objectType);
+  let issue = card?.result.issues.find((i) => i.path === access.name);
+  if (!issue) {
+    const info = card?.object ?? describeObject(program, access.objectType);
+    issue = missingProperty(program, access, native, info);
+    if (!issue) return;
+    issue.source = { file: sf.fileName, start, end: start + length };
+    issue.uses = [];
+    if (!card) {
+      card = {
+        fileName: sf.fileName,
+        start,
+        length,
+        ranges: [],
+        file: path.basename(sf.fileName),
+        line,
+        native,
+        code: d.code,
+        overloaded: false,
+        ...(access.subject ? { rootLabel: access.subject } : {}),
+        result: { issues: [], matched: 0, truncated: false, incomplete: false },
+        object: info,
+      };
+      cards.set(access.objectType, card);
+      out.push(card);
+    }
+    card.result.issues.push(issue);
+  }
+  if (card!.rootLabel !== access.subject) delete card!.rootLabel; // asked of several expressions: name none of them
+  issue.uses!.push({ start, length, line });
+  card!.ranges.push({ start, length });
+  addSite(card!, start, line);
+}
+
+/** Remembers each further line an explanation covers; a single line needs no list. */
+function addSite(e: Explained, start: number, line: number) {
+  const sites = e.sites ?? [{ start: e.start, line: e.line }];
+  if (sites.some((s) => s.line === line)) return;
+  e.sites = [...sites, { start, line }].sort((a, b) => a.line - b.line);
+}
+
+/** Two errors are the same finding only if the same two types differ in the same way, pointing at the same declarations. */
+function sameFindingKey(file: string, p: Pair, issues: Issue[], subject: Subject | undefined): string {
+  const call = subject?.kind === "argument" ? JSON.stringify(subject.title) : "";
+  const id = (t: ts.Type) => (t as { id?: number }).id;
+  const at = (l?: { file: string; start: number }) => (l ? `${l.file}@${l.start}` : "");
+  // Arguments of different functions or parameters are different findings, even with the same two types.
+  return [file, call, id(p.source), id(p.target), ...issues.map((i) => [i.path, i.kind, i.expected, i.actual, i.note, at(i.source), at(i.target), i.union?.members.map((m) => m.label).join(), i.within?.members.map((m) => m.label).join()].join("|"))].join(";");
+}
+
 export function explainAll(program: ts.Program, only?: ts.SourceFile): Explained[] {
   const checker = program.getTypeChecker();
   const out: Explained[] = [];
   const done = new Map<ts.Node, Explained>();
   const seen = new Map<string, Explained>(); // several diagnostics on one statement often yield the same report
+  const repeated = new Map<string, Explained>(); // the same mismatch written on several lines
+  const cards = new Map<string, Map<ts.Type, Explained>>(); // missing properties, per file and type
   for (const sf of only ? [only] : program.getSourceFiles()) {
     if (sf.isDeclarationFile) continue;
     for (const d of program.getSemanticDiagnostics(sf)) {
       if (d.start === undefined || d.length === undefined) continue;
+      if (d.code === 2488) continue; // "not iterable" is about a method the value lacks, not about two types to compare
       const node = deepestNodeAt(sf, d.start, d.length);
       if (!node) continue;
+      if (d.code === 2339 || d.code === 2551) {
+        const access = propertyAccessAt(checker, node);
+        if (access) {
+          let perType = cards.get(sf.fileName);
+          if (!perType) cards.set(sf.fileName, (perType = new Map()));
+          addMissingProperty(program, sf, d, access, perType, out);
+          continue;
+        }
+      }
       const p = resolvePair(program, node);
       if (!p) continue;
       const prior = done.get(p.anchor);
@@ -226,6 +372,25 @@ export function explainAll(program: ts.Program, only?: ts.SourceFile): Explained
         done.set(p.anchor, twin);
         continue;
       }
+      const subject = subjectOf(checker, p.anchor);
+      // Rows whose path starts at the value itself are named after it.
+      if (subject) for (const i of result.issues) if (/^(?:$|\(|\[)/.test(i.path)) i.subject = subject.name;
+      const again = sameFindingKey(sf.fileName, p, result.issues, subject);
+      const same = repeated.get(again);
+      if (same) {
+        same.ranges.push({ start: d.start, length: d.length });
+        addSite(same, d.start, line);
+        if (same.rootLabel !== rootLabelOf(p.anchor)) delete same.rootLabel;
+        // Several different values: a heading that names one of them would be wrong about the rest.
+        // The same parameter fed by different code keeps its name; only the code of one line is dropped.
+        if (same.subject && JSON.stringify(same.subject.title) !== JSON.stringify(subject?.title)) {
+          if (same.subject.name !== subject?.name) for (const i of same.result.issues) delete i.subject;
+          delete same.subject;
+        } else if (same.subject && same.subject.code !== subject?.code) delete same.subject.code;
+        done.set(p.anchor, same);
+        continue;
+      }
+      const rootLabel = rootLabelOf(p.anchor);
       const entry: Explained = {
         fileName: sf.fileName,
         start: d.start,
@@ -236,10 +401,12 @@ export function explainAll(program: ts.Program, only?: ts.SourceFile): Explained
         native: ts.flattenDiagnosticMessageText(d.messageText, "\n"),
         code: d.code,
         overloaded: d.code === 2769,
-        rootLabel: rootLabelOf(p.anchor),
+        ...(rootLabel ? { rootLabel } : {}),
+        ...(subject ? { subject } : {}),
         result,
       };
       seen.set(key, entry);
+      repeated.set(again, entry);
       done.set(p.anchor, entry);
       out.push(entry);
     }
@@ -247,22 +414,26 @@ export function explainAll(program: ts.Program, only?: ts.SourceFile): Explained
   return out;
 }
 
-const KIND_LABEL = { missing: "Missing", "wrong-type": "Type mismatch", "maybe-undefined": "Possibly undefined", "unknown-prop": "Unknown property", rename: "Possible rename" } as const;
-
 export function formatReport(e: Explained): string {
   const { issues, matched, truncated } = e.result;
-  const rows = issues.map((i) => ({
-    label: i.kind === "maybe-undefined" ? kindText(i) : KIND_LABEL[i.kind],
+  const rows = ordered(issues).map((i: Row) => ({
+    label: kindText(i),
     path: displayPath(i),
     detail: plainDetail(i),
-    note: noteOf(i),
+    note: [noteOf(i), i.also, lookalikeText(i)].filter(Boolean).join(" · "),
+    extras: reportExtras(i),
   }));
   const w1 = Math.max(0, ...rows.map((r) => r.label.length));
   const w2 = Math.max(0, ...rows.map((r) => r.path.length));
   const lines = [
-    `✖ ${issues.length}${truncated ? "+" : ""} difference${issues.length === 1 ? "" : "s"}${matchedPhrase(matched) ? ` · ${matchedPhrase(matched)}` : ""}`,
-    ...rows.map((r) => `  ${r.label.padEnd(w1)}  ${r.path.padEnd(w2)}  ${r.detail}${r.note ? `   (${r.note})` : ""}`),
+    `✖ ${headline(e)}${matchedPhrase(matched, issues) ? ` · ${matchedPhrase(matched, issues)}` : ""}`,
+    ...rows.flatMap((r) => [`  ${r.label.padEnd(w1)}  ${r.path.padEnd(w2)}  ${r.detail}${r.note ? `   (${r.note})` : ""}`, ...r.extras.map((x) => `      ${x}`)]),
   ];
+  if (e.object) {
+    const { label, declared, props, builtIn } = e.object;
+    lines.push(`  on type: ${label}${declared ? `, declared ${declared.name ? `in ${declared.name} (${path.basename(declared.loc.file)}:${declared.line})` : `at ${path.basename(declared.loc.file)}:${declared.line}`}` : ""}`);
+    if (props.length) lines.push("  it has:", ...wrapList(props.map((p) => `${p.name}${p.optional ? "?" : ""}: ${p.type}`)).map((l) => `      ${l}`), ...(builtIn ? [`      plus ${builtIn} built-in members`] : []));
+  } else if (sitesPhrase(e)) lines.push(`  ${sitesPhrase(e)}`);
   if (e.result.incomplete) lines.push("  note: analysis incomplete - structure deeper/larger than TypeTangle walks, some problems may be missing");
   if (e.overloaded) lines.push("  note: overloaded call, compared against one overload (TypeScript lists each overload separately)");
   return lines.join("\n");

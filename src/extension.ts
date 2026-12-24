@@ -5,7 +5,7 @@ import * as vscode from "vscode";
 import { Session } from "./session.ts";
 import { formatReport, type Explained } from "./explain.ts";
 import { EXAMPLE_FILE, EXAMPLE_SOURCE } from "./example.ts";
-import { emptyNote, fileState, statusText, type FileState } from "./status.ts";
+import { emptyNote, fileState, languageStatus, statusText, type FileState } from "./status.ts";
 import { headline, hoverMarkdown, inlineText, panelHtml, worthShowing, type PanelItem } from "./render.ts";
 
 const LANGS = ["typescript", "typescriptreact"];
@@ -58,6 +58,9 @@ export function activate(context: vscode.ExtensionContext) {
   const output = vscode.window.createOutputChannel("TypeTangle");
   const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 0);
   status.command = "typetangle.showPanel";
+  const language = vscode.languages.createLanguageStatusItem("typetangle.state", LANGS);
+  language.name = "TypeTangle";
+  language.text = "TypeTangle is on";
   const inlineDeco = vscode.window.createTextEditorDecorationType({ after: { margin: "0 0 0 2em" } });
   const lensEmitter = new vscode.EventEmitter<void>();
   const panel = new PanelProvider(stored, stateOf, (doc, pos) => reveal(doc, pos), (file, start) => void goto(file, start), () => void tryExample());
@@ -94,24 +97,37 @@ export function activate(context: vscode.ExtensionContext) {
     }
     const list = current(editor.document);
     const decorations: vscode.DecorationOptions[] = config().get<boolean>("inline", false)
-      ? list.map((e) => {
-          const line = editor.document.lineAt(editor.document.positionAt(e.start).line);
+      ? list.flatMap((e) => (e.sites ?? [e]).map(({ start }) => {
+          const line = editor.document.lineAt(editor.document.positionAt(start).line);
           return {
             range: new vscode.Range(line.range.end, line.range.end),
             renderOptions: { after: { contentText: `  ◂ ${inlineText(e)}`, color: new vscode.ThemeColor("editorCodeLens.foreground"), fontStyle: "italic" } },
           };
-        })
+        }))
       : [];
     editor.setDecorations(inlineDeco, decorations);
+    showStatus(editor);
+    lensEmitter.fire();
+    panel.update(editor);
+  }
+
+  function showStatus(editor: vscode.TextEditor) {
     // While a re-check is pending there is nothing truthful to say yet: keep what was there.
-    if (stored(editor.document)) {
-      const label = statusText(stateOf(editor.document));
+    if (!stored(editor.document)) return;
+    const offset = editor.document.offsetAt(editor.selection.active);
+    const onError = current(editor.document).some((e) => e.ranges.some((r) => offset >= r.start && offset <= r.start + r.length));
+    const state = stateOf(editor.document);
+    const label = statusText(state, onError);
+    if (label) {
       status.text = label.text;
       status.tooltip = label.tooltip;
       status.show();
-    }
-    lensEmitter.fire();
-    panel.update(editor);
+    } else status.hide();
+    const quiet = languageStatus(state);
+    language.text = quiet.text;
+    language.detail = quiet.detail;
+    language.severity = state.kind === "failed" ? vscode.LanguageStatusSeverity.Warning : vscode.LanguageStatusSeverity.Information;
+    language.command = quiet.action === "open" ? { command: "typetangle.showPanel", title: "Open comparison" } : { command: "typetangle.tryExample", title: "Try an example" };
   }
 
   function refresh(editor: vscode.TextEditor | undefined, delay = 0) {
@@ -179,17 +195,22 @@ export function activate(context: vscode.ExtensionContext) {
   async function welcome() {
     if (context.globalState.get<boolean>(WELCOMED)) return;
     await context.globalState.update(WELCOMED, true);
-    const pick = await vscode.window.showInformationMessage("TypeTangle is on: hover a big type error to see every difference.", "Try an example");
+    const pick = await vscode.window.showInformationMessage("TypeTangle is on: hover a big type error to see exactly what doesn't match.", "Try an example");
     if (pick) await tryExample();
   }
 
   context.subscriptions.push(
     output,
     status,
+    language,
     inlineDeco,
     vscode.window.registerWebviewViewProvider("typetangle.panel", panel),
     vscode.window.onDidChangeActiveTextEditor((e) => refresh(e, 0)),
-    vscode.window.onDidChangeTextEditorSelection((e) => isTs(e.textEditor.document) && panel.update(e.textEditor)),
+    vscode.window.onDidChangeTextEditorSelection((e) => {
+      if (!isTs(e.textEditor.document)) return;
+      showStatus(e.textEditor);
+      panel.update(e.textEditor);
+    }),
     vscode.workspace.onDidChangeTextDocument((e) => {
       if (!isTs(e.document) || e.contentChanges.length === 0) return;
       syncText(e.document);
@@ -249,7 +270,38 @@ export function activate(context: vscode.ExtensionContext) {
       await vscode.env.openExternal(vscode.Uri.parse(url));
     }),
     vscode.commands.registerCommand("typetangle.tryExample", tryExample),
-    vscode.commands.registerCommand("typetangle.showPanel", () => vscode.commands.executeCommand("typetangle.panel.focus")),
+    vscode.commands.registerCommand("typetangle.showPanel", async (file?: string, start?: number, at?: number) => {
+      // Without a named error (palette, status bar) go to the one under the cursor.
+      const under = typeof file === "string" ? undefined : findHit(undefined, 0);
+      await vscode.commands.executeCommand("typetangle.panel.focus");
+      if (under) panel.reveal(under.start);
+      // A link names its error; only honour it while what offered the link still matches the code.
+      else if (typeof file === "string" && typeof start === "number" && (at ?? hoverEpoch) === epoch) panel.reveal(start);
+    }),
+    // A way in that does not depend on the hover: the lightbulb, Ctrl/Cmd+. and the "Quick Fix" link under an error
+    // (which a very tall TypeScript message pushes to the end of the hover). It opens the comparison and changes nothing.
+    vscode.languages.registerCodeActionsProvider(
+      LANGS,
+      {
+        provideCodeActions(doc, range, context) {
+          if (context.only && !context.only.intersects(vscode.CodeActionKind.QuickFix)) return undefined;
+          const errors = context.diagnostics.filter((d) => d.source === "ts");
+          if (!errors.length) return undefined;
+          if (!stored(doc)) {
+            if (pending || !results.has(doc.uri.toString())) return undefined;
+            compute(doc);
+          }
+          const from = doc.offsetAt(range.start), to = doc.offsetAt(range.end);
+          const hit = current(doc).find((e) => e.ranges.some((r) => from <= r.start + r.length && to >= r.start));
+          if (!hit) return undefined;
+          const action = new vscode.CodeAction("Open comparison (TypeTangle)", vscode.CodeActionKind.QuickFix);
+          action.diagnostics = errors;
+          action.command = { command: "typetangle.showPanel", title: action.title, arguments: [hit.fileName, hit.start, epoch] };
+          return [action];
+        },
+      },
+      { providedCodeActionKinds: [vscode.CodeActionKind.QuickFix] },
+    ),
     vscode.commands.registerCommand("typetangle.refresh", () => {
       session.reset();
       refresh(vscode.window.activeTextEditor, 0);
@@ -268,7 +320,7 @@ export function activate(context: vscode.ExtensionContext) {
         const projectTs = projectTsVersion(doc.uri.fsPath);
         const versionNote =
           projectTs && minor(projectTs) !== minor(ts.version)
-            ? `\n\n_This project uses TypeScript ${projectTs}; TypeTangle analyses with ${ts.version}, so in rare cases the two can differ._`
+            ? `\n\n_Checked with TypeScript ${ts.version}; this project uses ${projectTs}, so results can rarely differ._`
             : "";
         const md = new vscode.MarkdownString(hoverMarkdown(hit, offset) + versionNote);
         md.supportHtml = true;
@@ -281,13 +333,13 @@ export function activate(context: vscode.ExtensionContext) {
       onDidChangeCodeLenses: lensEmitter.event,
       provideCodeLenses(doc) {
         if (!config().get<boolean>("codeLens", false)) return [];
-        return current(doc).map((e) => {
-          const pos = doc.positionAt(e.start);
+        return current(doc).flatMap((e) => (e.sites ?? [e]).map(({ start }) => {
+          const pos = doc.positionAt(start);
           return new vscode.CodeLens(new vscode.Range(pos.line, 0, pos.line, 0), {
             title: `$(search) TypeTangle: ${headline(e)}`,
             command: "typetangle.showPanel",
           });
-        });
+        }));
       },
     }),
   );
@@ -301,8 +353,12 @@ export function deactivate() {}
 class PanelProvider implements vscode.WebviewViewProvider {
   private view: vscode.WebviewView | undefined;
   private editor: vscode.TextEditor | undefined;
+  /** The current rendering without its cursor highlight, so moving the cursor never rebuilds the page. */
   private rendered = "";
+  private renderedFor = "";
   private generation = 0;
+  /** Offset of the error a "show all" link asked for. */
+  private wanted: number | undefined;
 
   constructor(
     private stored: (doc: vscode.TextDocument) => Explained[] | undefined,
@@ -316,14 +372,28 @@ class PanelProvider implements vscode.WebviewViewProvider {
     this.view = view;
     this.rendered = "";
     view.webview.options = { enableScripts: true };
-    view.webview.onDidReceiveMessage((msg: { gen?: number; line?: number; goto?: { file: string; start: number }; example?: boolean }) => {
+    view.webview.onDidReceiveMessage((msg: { gen?: number; line?: number; goto?: { file: string; start: number }; example?: boolean; act?: "copy" | "report"; file?: string; start?: number }) => {
       if (msg.example) return this.example();
       // Ignore clicks on a rendering that no longer matches the code.
       if (msg.gen !== this.generation || !this.editor || !this.stored(this.editor.document)) return;
-      if (msg.goto) this.goto(msg.goto.file, msg.goto.start);
+      if (msg.act) void vscode.commands.executeCommand(msg.act === "copy" ? "typetangle.copyReport" : "typetangle.reportIssue", msg.file, msg.start);
+      else if (msg.goto) this.goto(msg.goto.file, msg.goto.start);
       else if (this.editor && msg.line !== undefined) this.jump(this.editor.document, new vscode.Position(msg.line, 0));
     });
+    // A hidden view is rebuilt from the last HTML, which can carry an old highlight.
+    view.onDidChangeVisibility?.(() => {
+      if (!view.visible) return;
+      this.rendered = "";
+      this.update(this.editor);
+    });
     this.update(this.editor ?? vscode.window.activeTextEditor);
+  }
+
+  /** Scroll to one error's card and open its lists. */
+  reveal(start: number) {
+    this.wanted = start;
+    this.rendered = "";
+    this.update(vscode.window.activeTextEditor ?? this.editor);
   }
 
   update(editor: vscode.TextEditor | undefined) {
@@ -331,6 +401,12 @@ class PanelProvider implements vscode.WebviewViewProvider {
     if (!this.view) return;
     const doc = editor?.document;
     const found = doc ? this.stored(doc) : [];
+    const key = doc?.uri.toString() ?? "";
+    // While this file is being re-checked, keep its cards in place, dimmed and inert, instead of blanking the panel.
+    if (!found && this.rendered && this.renderedFor === key) {
+      void this.view.webview.postMessage({ stale: true });
+      return;
+    }
     const list = found ?? [];
     const cursor = editor ? editor.document.offsetAt(editor.selection.active) : -1;
     const items: PanelItem[] = list.map((e, index) => ({
@@ -342,19 +418,71 @@ class PanelProvider implements vscode.WebviewViewProvider {
     }));
     const body = found
       ? panelHtml(items, doc ? vscode.workspace.asRelativePath(doc.uri) : "a TypeScript file, or try the example", doc ? emptyNote(this.stateOf(doc)) : "Open")
-      : `<p style="color:var(--vscode-descriptionForeground)">TypeTangle is re-checking…</p>`;
+      : `<p style="color:var(--vscode-descriptionForeground)">Checking…</p>`;
     const lines = JSON.stringify(list.map((e) => doc!.positionAt(e.start).line));
+    const content = body.replaceAll('class="card active"', 'class="card"') + lines;
+    const active = Number(/class="card active" data-index="(\d+)"/.exec(body)?.[1] ?? -1);
     // Re-rendering drops keyboard focus, so only do it when something actually changed.
-    if (body + lines === this.rendered) return;
-    this.rendered = body + lines;
+    if (content === this.rendered) {
+      void this.view.webview.postMessage({ active, stale: false });
+      return;
+    }
+    const wanted = found ? this.wanted : undefined;
+    if (found) this.wanted = undefined;
+    this.rendered = found ? content : "";
+    this.renderedFor = key;
     const gen = ++this.generation;
     const nonce = Math.random().toString(36).slice(2);
     this.view.webview.html = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'"></head><body>${body}<script nonce="${nonce}">
-const vscode = acquireVsCodeApi(); const lines = ${lines};
-document.querySelectorAll('.goto').forEach(a => a.addEventListener('click', () => vscode.postMessage({ gen: ${gen}, goto: { file: a.dataset.file, start: +a.dataset.start } })));
-document.querySelectorAll('.jump').forEach(a => a.addEventListener('click', () => vscode.postMessage({ gen: ${gen}, line: lines[+a.dataset.index] })));
-document.querySelectorAll('.example').forEach(a => a.addEventListener('click', () => vscode.postMessage({ example: true })));
-const active = document.querySelector('.card.active'); if (active) active.scrollIntoView({ block: 'nearest' });
+${panelScript(gen, lines, JSON.stringify(key).replace(/</g, "\\u003c"), wanted)}
 </script></body></html>`;
   }
 }
+
+/** Runs in the webview. Keeps what the person opened and where they scrolled across re-renders. */
+const panelScript = (gen: number, lines: string, file: string, wanted: number | undefined) => `
+const vscode = acquireVsCodeApi(); const lines = ${lines}; const file = ${file};
+const state = vscode.getState() || {}; state.open = state.open || {}; state.scroll = state.scroll || {};
+const save = () => vscode.setState(state);
+document.querySelectorAll('.goto').forEach(a => a.addEventListener('click', () => vscode.postMessage({ gen: ${gen}, goto: { file: a.dataset.file, start: +a.dataset.start } })));
+document.querySelectorAll('.jump').forEach(a => a.addEventListener('click', () => vscode.postMessage({ gen: ${gen}, line: lines[+a.dataset.index] })));
+document.querySelectorAll('.act').forEach(a => a.addEventListener('click', () => vscode.postMessage({ gen: ${gen}, act: a.dataset.act, file: a.dataset.file, start: +a.dataset.start })));
+document.querySelectorAll('.example').forEach(a => a.addEventListener('click', () => vscode.postMessage({ example: true })));
+document.querySelectorAll('details[data-k]').forEach(d => { const k = d.dataset.k; if (k in state.open) d.open = state.open[k]; d.addEventListener('toggle', () => { state.open[k] = d.open; save(); }); });
+function unfold(fold, open) {
+  fold.classList.toggle('open', open);
+  fold.querySelector('.all').hidden = !open;
+  fold.querySelector('.toggle').setAttribute('aria-expanded', String(open));
+}
+document.querySelectorAll('.fold').forEach(f => {
+  const k = f.dataset.k;
+  if (state.open[k]) unfold(f, true);
+  f.querySelector('.toggle').addEventListener('click', () => { state.open[k] = !f.classList.contains('open'); unfold(f, state.open[k]); save(); });
+});
+function highlight(index, follow) {
+  document.querySelectorAll('.card').forEach(c => c.classList.toggle('active', +c.dataset.index === index));
+  const card = document.querySelector('.card.active');
+  if (card && follow && state.active !== file + ':' + index) card.scrollIntoView({ block: 'nearest' });
+  state.active = file + ':' + index; save();
+}
+window.scrollTo(0, state.scroll[file] || 0);
+const current = document.querySelector('.card.active');
+highlight(current ? +current.dataset.index : -1, true);
+const wanted = ${wanted ?? "null"};
+if (wanted !== null) {
+  const card = [...document.querySelectorAll('.card')].find(c => c.dataset.starts.split(' ').includes(String(wanted)));
+  if (card) {
+    card.querySelectorAll('details.group').forEach(d => d.open = true); // rows are the comparison; long member lists stay behind their count
+    card.scrollIntoView({ block: 'start' }); card.classList.add('flash');
+    card.querySelector('.what').focus({ preventScroll: true }); // keyboard and screen-reader users land on the error they asked for
+  }
+}
+window.addEventListener('scroll', () => { state.scroll[file] = window.scrollY; save(); }, { passive: true });
+window.addEventListener('message', ({ data }) => {
+  if ('stale' in data) {
+    document.body.classList.toggle('stale', data.stale);
+    document.querySelectorAll('.card').forEach(c => c.inert = data.stale); // out of the tab order too, not just dimmed
+  }
+  if ('active' in data) highlight(data.active, true);
+});
+`;

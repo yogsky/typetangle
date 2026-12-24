@@ -1,6 +1,7 @@
 import ts from "typescript";
+import { soleLocation } from "./property.ts";
 
-export type IssueKind = "missing" | "wrong-type" | "maybe-undefined" | "unknown-prop" | "rename";
+export type IssueKind = "missing" | "wrong-type" | "maybe-undefined" | "unknown-prop" | "rename" | "no-property";
 
 /** A place in a source file (absolute path, character offset) the user can jump to. */
 export interface Loc {
@@ -10,10 +11,51 @@ export interface Loc {
   end?: number;
 }
 
+/** One constituent of a union, as it appears in a grouped row. */
+export interface UnionMember {
+  label: string;
+  /** `status: "ok"`, when one property alone tells the members apart and the label is a whole object. */
+  short?: string;
+  /** Where this member (or its offending property) is declared, when it has a place of its own. */
+  loc?: Loc;
+}
+
+/** A set of union members one row stands for, because they all fail in exactly the same way. */
+export interface UnionGroup {
+  /** The union's own name (`ShortcutName`), when it has one. */
+  name?: string;
+  /** Where that name is declared. */
+  decl?: Loc;
+  /** The whole union written out, fitting members included. */
+  type?: string;
+  /** How many members the union has, including the ones that fit or fail differently. */
+  size: number;
+  members: UnionMember[];
+}
+
+/** A property that exists (or might be meant) where the code asked for one that does not. */
+export interface Alternative {
+  path: string;
+  type: string;
+  loc?: Loc;
+  /**
+   * "same-name": a property of exactly that name really exists at `path` (a checked fact, not a claim that it is the one meant).
+   * "similar-name" and "typescript": guessed from spelling only.
+   */
+  basis: "same-name" | "similar-name" | "typescript";
+}
+
 export interface Issue {
   /** Dotted path from the root, e.g. `items[].price`. Empty string = the root value itself. */
   path: string;
   kind: IssueKind;
+  /**
+   * True when the finding is about a value handed *to* the reader's code (a parameter, at any odd nesting depth).
+   * The comparison runs the other way round there: `expected` is what their code accepts and `actual` is what it is given.
+   */
+  input?: boolean;
+  /** What a root-level value is called (`options`, `width`), for rows with no property path of their own. */
+  subject?: string;
   expected: string;
   actual?: string;
   /** Extra context, e.g. which union member the value was matched against. */
@@ -26,9 +68,23 @@ export interface Issue {
   parent?: { source?: Loc; target?: Loc };
   /** The whole property (name and value) in the user's code that this problem belongs to; filled in by explainAll so a hover anywhere on it finds the problem. */
   scope?: { start: number; end: number };
+  /** The members that are themselves the mismatched value. */
+  union?: UnionGroup;
+  /** The members that each contain this same problem somewhere inside (`id` wrong in two of three shapes). */
+  within?: UnionGroup;
+  /** `missing` only: properties on the value whose names resemble this one but whose types do not fit. Not a claim that they are related. */
+  lookalikes?: string[];
+  /** The unabbreviated types, so two different ones that both shorten to `{…}` are never grouped. */
+  full?: { expected: string; actual: string };
+  /** `no-property` only: every place in the file that asks for this property. */
+  uses?: { start: number; length: number; line: number }[];
+  /** Where else the property is. On a `missing` row it is a single "same-name" place whose type fits (checked, see `soleLocation`). */
+  alternatives?: Alternative[];
+  /** `no-property` on a union only: which members do and do not have the property. */
+  onMembers?: { has: string[]; lacks: string[] };
 }
 
-function locOf(sym: ts.Symbol | undefined): Loc | undefined {
+export function locOf(sym: ts.Symbol | undefined): Loc | undefined {
   const decl = sym?.declarations?.[0];
   if (!decl) return undefined;
   const named = (decl as ts.NamedDeclaration).name ?? decl;
@@ -52,6 +108,7 @@ const MAX_WORK = 30000;
 /** Past this many missing properties between two named interfaces/classes, report one wrong-type instead of a list. */
 const NAMED_COLLAPSE_AT = 8;
 const MAX_ISSUES = 60;
+const MAX_MEMBER_NOTE = 48;
 
 const PLAIN_ID = /^[A-Za-z_$][\w$]*$/;
 /** Symbol-keyed members carry an internal name like `__@sym@208`; show them the way they are written in the code. */
@@ -62,7 +119,7 @@ function symbolLabel(sym: ts.Symbol): string | undefined {
   const m = /^__@(\w+)@\d+$/.exec(sym.name);
   return m ? `[Symbol.${m[1]}]` : undefined;
 }
-const join = (path: string, name: string) =>
+export const join = (path: string, name: string) =>
   PLAIN_ID.test(name) ? (path ? `${path}.${name}` : name) : `${path}[${JSON.stringify(name)}]`;
 
 /**
@@ -76,10 +133,14 @@ export class TypeDiffer {
   private truncated = false;
   private depthLimited = false;
   private work = 0;
+  /** How many parameter positions deep the comparison is; each one reverses who supplies and who accepts. */
+  private inputs = 0;
   private inProgress = new Map<ts.Type, Set<ts.Type>>();
   /** The source/target property currently being compared, so issues can point at their declarations. */
   private cur: { s?: ts.Symbol; t?: ts.Symbol } = {};
   private top: { s?: ts.Symbol; t?: ts.Symbol } = {};
+  /** While one member of a union target is compared: the members TypeScript would look for the value's own properties in. */
+  private variants?: { source: ts.Type; types: ts.Type[] };
   /** The expression that produced the source value being compared, when it was written in code (so array literals can report element indexes). */
   private node?: ts.Expression;
 
@@ -308,7 +369,7 @@ export class TypeDiffer {
       this.node = this.written(el);
       this.diff(this.checker.getTypeAtLocation(el), targetElement, `${path}[${i}]`, depth + 1);
       for (const issue of this.issues.splice(start)) {
-        const key = [generic(issue.path), issue.kind, issue.expected, issue.actual, issue.note].join("\u0000");
+        const key = [generic(issue.path), issue.kind, issue.expected, issue.actual, issue.note, ...memberLabels(issue)].join("\u0000");
         groups.set(key, [...(groups.get(key) ?? []), issue]);
       }
     });
@@ -323,6 +384,120 @@ export class TypeDiffer {
       else this.push({ ...list[0]!, path: generic(list[0]!.path), note: [list[0]!.note, `in ${list.length} of ${lit.elements.length} elements`].filter(Boolean).join(" · ") });
     }
     return true;
+  }
+
+  private fullTypes(source: ts.Type, target: ts.Type) {
+    const full = (t: ts.Type) => this.checker.typeToString(t, undefined, ts.TypeFormatFlags.NoTruncation);
+    return { expected: full(target), actual: full(source) };
+  }
+
+  /** A union member written so it can be told from its siblings; never the bare `{…}` when something better exists. */
+  unionLabel(t: ts.Type): string {
+    const full = () => this.checker.typeToString(t, undefined, ts.TypeFormatFlags.NoTruncation);
+    if (t.isLiteral()) return full();
+    const label = this.memberLabel(t);
+    if (label !== "{…}") return label;
+    const text = full();
+    return text.length > 100 ? `${text.slice(0, 99)}…` : text;
+  }
+
+  /** `status: "ok"` for each member, when a single property with a distinct literal value tells them all apart. */
+  private discriminants(types: readonly ts.Type[]): Map<ts.Type, string> | undefined {
+    const checker = this.checker;
+    if (types.length < 2 || !types.every((t) => this.isObjectLike(t))) return undefined;
+    const unit = ts.TypeFlags.StringLiteral | ts.TypeFlags.NumberLiteral | ts.TypeFlags.BooleanLiteral;
+    for (const p of checker.getPropertiesOfType(types[0]!)) {
+      const values = types.map((t) => {
+        const sym = checker.getPropertyOfType(t, p.name);
+        const value = sym && !(sym.flags & ts.SymbolFlags.Optional) ? checker.getTypeOfSymbol(sym) : undefined;
+        return value && value.flags & unit ? checker.typeToString(value) : undefined;
+      });
+      if (values.every((v) => v !== undefined) && new Set(values).size === values.length) return new Map(types.map((t, i) => [t, `${p.name}: ${values[i]}`]));
+    }
+    return undefined;
+  }
+
+  private declaredAt(sym: ts.Symbol | undefined): Loc | undefined {
+    const decl = sym?.declarations?.[0];
+    return decl && !this.program.isSourceFileDefaultLibrary(decl.getSourceFile()) ? locOf(sym) : undefined;
+  }
+
+  /**
+   * Compares each member of a union on its own, then folds members that fail identically into one row.
+   * A hundred string literals that all miss the same object type are one finding with a hundred names, not a hundred
+   * rows. Anything that differs (path, kind, value, expected type or its declaration) stays a row of its own.
+   */
+  private diffUnionSource(source: ts.UnionType, target: ts.Type, path: string, depth: number, note?: string) {
+    // `boolean` is `true | false` underneath; say it once instead of one row per half.
+    const halves = source.types.filter((m) => m.flags & ts.TypeFlags.BooleanLiteral);
+    const mergeBoolean = halves.length === 2 && halves.every((m) => !this.ok(m, target));
+    const size = source.types.length - (mergeBoolean ? 1 : 0);
+    const groups = new Map<string, { issue: Issue; self: boolean; types: Set<ts.Type>; members: UnionMember[] }>();
+    let booleanDone = false;
+    const told = this.discriminants(source.types);
+    for (const member of source.types) {
+      const start = this.issues.length;
+      const isHalf = mergeBoolean && (member.flags & ts.TypeFlags.BooleanLiteral) !== 0;
+      let label: string;
+      let memberNote: string;
+      if (isHalf) {
+        if (booleanDone) continue;
+        booleanDone = true;
+        label = "boolean";
+        memberNote = "when boolean";
+        this.report({ path, kind: "wrong-type", expected: this.short(target), actual: "boolean", full: { expected: this.fullTypes(member, target).expected, actual: "boolean" }, note: size > 1 ? memberNote : note });
+      } else if (this.ok(member, target)) {
+        this.matched++;
+        continue;
+      } else {
+        label = this.unionLabel(member);
+        memberNote = `when ${told?.get(member) ?? this.short(member)}`;
+        this.diff(member, target, path, depth + 1, memberNote);
+      }
+      // Taken off the list member by member, so a large union never runs into the issue cap before it is grouped.
+      for (const issue of this.issues.splice(start)) {
+        const self = issue.path === path && issue.kind === "wrong-type";
+        const shared = issue.note === memberNote ? undefined : issue.note;
+        const key = [issue.path, issue.kind, issue.full?.expected ?? issue.expected, shared, issue.target?.file, issue.target?.start, self ? "" : (issue.full?.actual ?? issue.actual), ...memberLabels(issue)].join("\u0000");
+        const loc = (self ? undefined : issue.source) ?? this.declaredAt(member.aliasSymbol ?? member.symbol);
+        const short = told?.get(member);
+        const entry: UnionMember = { label, ...(short ? { short } : {}), ...(loc ? { loc } : {}) };
+        const group = groups.get(key);
+        if (!group) groups.set(key, { issue, self, types: new Set([member]), members: [entry] });
+        else if (!group.types.has(member)) {
+          group.types.add(member); // by identity: two members can print the same and still be two
+          group.members.push(entry);
+        }
+      }
+    }
+    const named = source.aliasSymbol ?? source.symbol;
+    const name = named && !named.name.startsWith("__") && named.name !== "boolean" ? named.name : undefined;
+    const decl = name ? this.declaredAt(named) : undefined;
+    for (const { issue, self, members } of groups.values()) {
+      // One failing member of a larger union is still a union that partly fails: "actual" has to stay the whole type.
+      if (members.length === 1 && !(self && size > 1)) {
+        // A problem inside one member only: say which one, or the path reads as if it applied to all of them.
+        // Only a short name is worth repeating on every row.
+        const only = members[0]!.short ?? members[0]!.label;
+        this.push(self || issue.note || size < 2 || only.length > MAX_MEMBER_NOTE ? issue : { ...issue, note: `when ${only}` });
+        continue;
+      }
+      const shared = issue.note?.startsWith("when ") ? undefined : issue.note;
+      const type = this.checker.typeToString(source, undefined, ts.TypeFormatFlags.NoTruncation);
+      const group: UnionGroup = { ...(name ? { name } : {}), ...(decl ? { decl } : {}), type, size, members };
+      // A problem deeper in may already carry its own group of values: that one stays, this one goes beside it.
+      const grouped: Issue = self ? { ...issue, union: group } : { ...issue, within: group };
+      if (shared) grouped.note = shared;
+      else delete grouped.note;
+      // The value itself is the whole set of failing members; there is no single declaration to jump to.
+      if (self) grouped.actual = members.map((m) => m.label).join(" | ");
+      this.push(grouped);
+    }
+  }
+
+  /** A new finding, marked with the direction it was found in. `push` alone only re-files ones already marked. */
+  private report(issue: Issue) {
+    this.push(this.inputs % 2 ? { ...issue, input: true } : issue);
   }
 
   private push(issue: Issue) {
@@ -347,12 +522,15 @@ export class TypeDiffer {
     // The value written in the code is a literal the type does not mention (`role: "admin"` inside a plain object is typed `string`).
     // Fits the target: the object widened it, which TypeScript never says. Does not fit: show what was really written.
     const fits = lit && this.ok(lit, target);
-    this.push({
+    // Handed a bare `T`: its constraint is the only thing that says what that can be.
+    const bound = this.inputs % 2 && source.flags & ts.TypeFlags.TypeParameter ? this.checker.getBaseConstraintOfType(source) : undefined;
+    this.report({
       path,
       kind: "wrong-type",
       expected: this.expectedText(target),
       actual: lit && !fits ? this.short(lit) : this.short(source),
-      note: note ?? (fits ? `${this.short(lit)} was widened to ${this.short(source)}; use \`as const\` or annotate the object` : undefined),
+      full: this.fullTypes(source, target),
+      note: note ?? (fits ? `${this.short(lit)} was widened to ${this.short(source)}; use \`as const\` or annotate the object` : bound ? `${this.short(source)} extends ${this.short(bound)}` : undefined),
     });
   }
 
@@ -412,11 +590,12 @@ export class TypeDiffer {
         (m) => m.flags & (ts.TypeFlags.Undefined | ts.TypeFlags.Null | ts.TypeFlags.Void) && !this.ok(m, target),
       );
       if (nullish.length) {
-        this.push({
+        this.report({
           path,
           kind: "maybe-undefined",
           expected: this.short(target),
           actual: this.short(source),
+          full: this.fullTypes(source, target),
           note,
         });
         source = this.checker.getNonNullableType(source);
@@ -431,21 +610,7 @@ export class TypeDiffer {
 
     // 2. A union going in: every member has to fit; report the ones that do not.
     if (source.isUnion()) {
-      // `boolean` is `true | false` underneath; say it once instead of one row per half.
-      const halves = source.types.filter((m) => m.flags & ts.TypeFlags.BooleanLiteral);
-      const mergeBoolean = halves.length === 2 && halves.every((m) => !this.ok(m, target));
-      let booleanDone = false;
-      for (const member of source.types) {
-        if (mergeBoolean && member.flags & ts.TypeFlags.BooleanLiteral) {
-          if (!booleanDone) {
-            booleanDone = true;
-            this.push({ path, kind: "wrong-type", expected: this.short(target), actual: "boolean", note: source.types.length > 2 ? "when boolean" : note });
-          }
-          continue;
-        }
-        if (this.ok(member, target)) this.matched++;
-        else this.diff(member, target, path, depth + 1, `when ${this.short(member)}`);
-      }
+      this.diffUnionSource(source, target, path, depth, note);
       if (this.issues.length === before) this.leaf(source, target, path, note);
       return;
     }
@@ -461,18 +626,22 @@ export class TypeDiffer {
       if (!this.isObjectLike(source) || candidates.length === 0) return this.leaf(source, target, path, note);
       let best: { member: ts.Type; sub: TypeDiffer; rank: number[] } | undefined;
       const sourceNames = new Set(this.checker.getPropertiesOfType(source).map((p) => p.name));
+      const types = this.narrowedByTags(source, target);
       for (const member of candidates) {
         const sub = new TypeDiffer(this.checker, this.program);
+        sub.inputs = this.inputs;
         sub.cur = this.cur;
         sub.top = this.top;
         sub.node = this.node;
+        sub.variants = { source, types: types.includes(member) ? types : [member] };
         sub.diff(source, member, path, depth + 1);
-        // Which member is the value *meant* to be? Prefer, in order: not the wrong kind of thing entirely, the one that
+        // Which member is the value *meant* to be? Prefer, in order: not the wrong kind of thing entirely, the one its own
+        // tag names (`type: "custom"` means the custom variant, however little else fits; TypeScript agrees), the one that
         // shares the most property names with the value (even if mistyped), the one with the smallest fraction wrong.
         const names = this.checker.getPropertiesOfType(member).filter((p) => sourceNames.has(p.name)).length;
         const wrongKind = sub.issues.some((i) => i.path === path && i.kind === "wrong-type") ? 1 : 0;
-        const wrong = sub.issues.length;
-        const rank = [wrongKind, -names / Math.max(1, sourceNames.size), wrong / Math.max(1, wrong + sub.matched), wrong];
+        const wrong = sub.issues.reduce((n, i) => n + weight(i), 0); // grouping must not make a member look closer than it is
+        const rank = [wrongKind, this.wrongTags(source, member, candidates), -names / Math.max(1, sourceNames.size), wrong / Math.max(1, wrong + sub.matched), wrong];
         const better = !best || rank.some((v, i) => (v !== best!.rank[i] ? v < best!.rank[i]! : false) && rank.slice(0, i).every((u, j) => u === best!.rank[j]));
         if (better) best = { member, sub, rank };
       }
@@ -498,13 +667,13 @@ export class TypeDiffer {
         if (flags[i]! & (ts.ElementFlags.Rest | ts.ElementFlags.Variadic)) return;
         const se = sElems[i];
         if (!se) {
-          if (!(flags[i]! & ts.ElementFlags.Optional)) this.push({ path: `${path}[${i}]`, kind: "missing", expected: this.short(te) });
+          if (!(flags[i]! & ts.ElementFlags.Optional)) this.report({ path: `${path}[${i}]`, kind: "missing", expected: this.short(te) });
           return;
         }
         this.diff(se, te, `${path}[${i}]`, depth + 1);
       });
       if (!hasRest && sElems.length > tElems.length) {
-        this.push({ path: `${path}[${tElems.length}]`, kind: "unknown-prop", expected: this.short(target), note: `extra element, expected ${tElems.length}` });
+        this.report({ path: `${path}[${tElems.length}]`, kind: "unknown-prop", expected: this.short(target), note: `extra element, expected ${tElems.length}` });
       }
       if (this.issues.length === before) this.leaf(source, target, path, note);
       return;
@@ -541,34 +710,115 @@ export class TypeDiffer {
     return this.leaf(source, target, path, note);
   }
 
+  /** How many of the value's literal properties rule this member out while fitting another one. */
+  private wrongTags(source: ts.Type, member: ts.Type, candidates: ts.Type[]): number {
+    const typeIn = (t: ts.Type, name: string) => {
+      const p = this.checker.getPropertyOfType(t, name);
+      return p && this.checker.getTypeOfSymbol(p);
+    };
+    return this.checker.getPropertiesOfType(source).filter((p) => {
+      const value = this.checker.getTypeOfSymbol(p);
+      if (!(value.flags & ts.TypeFlags.Unit) || value.flags & (ts.TypeFlags.Undefined | ts.TypeFlags.Null)) return false;
+      const here = typeIn(member, p.name);
+      return !!here && !this.ok(value, here) && candidates.some((c) => c !== member && !!typeIn(c, p.name) && this.ok(value, typeIn(c, p.name)!));
+    }).length;
+  }
+
   /**
    * Nothing was missing or mistyped, yet the object is rejected: that is TypeScript's excess-property /
    * weak-type check. Name the properties the target does not know, with a "did you mean" when one is close.
    */
   private reportUnknownProps(source: ts.Type, target: ts.Type, path: string, skip: Set<string> = new Set()): boolean {
-    if (this.checker.getIndexInfosOfType(target).length) return false;
     const known = this.checker.getPropertiesOfType(target).map((p) => p.name);
     let found = false;
     const sourceNames = new Set(this.checker.getPropertiesOfType(source).map((p) => p.name));
     // A typo usually sits next to the property it should have been: prefer names the source lacks
     const absent = known.filter((k) => !sourceNames.has(k));
     for (const sp of this.checker.getPropertiesOfType(source)) {
-      if (known.includes(sp.name) || skip.has(sp.name)) continue;
+      if (known.includes(sp.name) || skip.has(sp.name) || this.isIndexed(target, sp.name)) continue;
       const lower = sp.name.toLowerCase();
       const pool = absent.length ? absent : known;
       const contained = pool.find((k) => k.length >= 3 && lower.length >= 3 && (lower.includes(k.toLowerCase()) || k.toLowerCase().includes(lower)));
       const near = pool.filter((k) => similarNames(sp.name, k)).map((k) => ({ k, d: editDistance(k.toLowerCase(), lower) })).sort((a, b) => a.d - b.d)[0];
       const hint = contained ?? near?.k;
-      this.push({
+      this.report({
         path: join(path, sp.name),
         kind: "unknown-prop",
         expected: this.short(target),
-        note: hint ? `did you mean "${hint}"?` : undefined,
+        note: !hint ? undefined : this.fits(sp, target, hint) ? `did you mean "${hint}"?` : `similar name: "${hint}", but its type differs`,
         source: locOf(sp),
       });
       found = true;
     }
     return found;
+  }
+
+  /**
+   * TypeScript's excess-property check, which it runs on object literals only and after everything else fits. Like it:
+   * only properties written in the literal itself count (one that arrives through a spread is accepted, whatever its name),
+   * and against a union a property is known when any member the value could still be has it, as long as its value fits there.
+   */
+  private reportExcessProps(source: ts.Type, target: ts.Type, path: string, renamed: Set<string>) {
+    if (!((source as ts.ObjectType).objectFlags & ts.ObjectFlags.FreshLiteral)) return;
+    const literal = source.symbol?.valueDeclaration;
+    const written = (p: ts.Symbol) => !!literal && p.valueDeclaration?.parent === literal;
+    const others = this.variants?.source === source ? this.variants.types.filter((t) => t !== target) : [];
+    const accepted = new Set(renamed);
+    for (const p of this.checker.getPropertiesOfType(source)) {
+      if (!written(p)) accepted.add(p.name);
+      if (accepted.has(p.name) || this.isIndexed(target, p.name) || this.checker.getPropertyOfType(target, p.name)) continue;
+      const known = others.flatMap((t) => {
+        const sym = this.checker.getPropertyOfType(t, p.name);
+        return sym ? [{ sym, type: this.checker.getTypeOfSymbol(sym) }] : [];
+      });
+      if (!known.length && !others.some((t) => this.isIndexed(t, p.name))) continue;
+      accepted.add(p.name);
+      const value = this.checker.getTypeOfSymbol(p);
+      if (!known.length || known.some((k) => this.ok(value, k.type))) continue;
+      // Not unknown to the union, but wrong for every member that has it.
+      this.report({
+        path: join(path, p.name),
+        kind: "wrong-type",
+        expected: [...new Set(known.map((k) => this.short(k.type)))].join(" | "),
+        actual: this.short(value),
+        source: locOf(p),
+        target: locOf(known[0]!.sym),
+      });
+    }
+    this.reportUnknownProps(source, target, path, accepted);
+  }
+
+  /** Whether an index signature of the type covers this name. */
+  private isIndexed(t: ts.Type, name: string): boolean {
+    return this.checker.getIndexInfosOfType(t).some(
+      ({ keyType }) =>
+        !!(keyType.flags & ts.TypeFlags.String) || (keyType.flags & ts.TypeFlags.Number ? String(+name) === name : this.ok(this.checker.getStringLiteralType(name), keyType)),
+    );
+  }
+
+  /** The members of a union the value could still be, going by its literal properties: `type: "a"` rules out the variants with another `type`. */
+  private narrowedByTags(source: ts.Type, union: ts.UnionType): ts.Type[] {
+    const members = union.types.filter((m) => this.isObjectLike(m));
+    let left = members;
+    for (const p of this.checker.getPropertiesOfType(source)) {
+      const typeIn = (t: ts.Type) => {
+        const sym = this.checker.getPropertyOfType(t, p.name);
+        return sym && this.checker.getTypeOfSymbol(sym);
+      };
+      const wanted = members.map(typeIn).filter((t) => t !== undefined);
+      const tag = wanted.some((t) => (t.isUnion() ? t.types : [t]).every((m) => m.flags & ts.TypeFlags.Unit)) && wanted.some((t) => t !== wanted[0]);
+      if (!tag) continue;
+      const value = this.checker.getTypeOfSymbol(p);
+      const fits = (t: ts.Type) => (value.isUnion() ? value.types : [value]).some((v) => this.ok(v, t));
+      if (!left.some((m) => typeIn(m) && fits(typeIn(m)!))) continue; // it matches none of them, so it rules nothing out
+      left = left.filter((m) => !typeIn(m) || fits(typeIn(m)!));
+    }
+    return left;
+  }
+
+  private fits(sourceProp: ts.Symbol, target: ts.Type, targetName: string): boolean {
+    const wanted = this.checker.getPropertyOfType(target, targetName);
+    return !!wanted && this.ok(this.checker.getTypeOfSymbol(sourceProp), this.checker.getTypeOfSymbol(wanted));
   }
 
   /** A declared interface or class (as opposed to an object literal type, an alias of a mapped type, or a union). */
@@ -592,7 +842,13 @@ export class TypeDiffer {
       ts0.getParameters().forEach((tp, i) => {
         const sp = ss0.getParameters()[i];
         if (!sp) return;
+        // The pair is compared the other way round, so where each side is declared has to turn round with it.
+        const outer = this.cur;
+        this.cur = { s: tp, t: sp };
+        this.inputs++;
         this.diff(checker.getTypeOfSymbol(tp), checker.getTypeOfSymbol(sp), `${path}(${tp.name})`, depth + 1);
+        this.inputs--;
+        this.cur = outer;
       });
       return;
     }
@@ -606,7 +862,7 @@ export class TypeDiffer {
         .filter((tp) => !(tp.flags & ts.SymbolFlags.Optional) && !tp.name.startsWith("_") && !tp.name.includes("#") && !checker.getPropertyOfType(source, tp.name))
         .map((tp) => tp.name);
       if (missingNames.length > NAMED_COLLAPSE_AT) {
-        this.push({
+        this.report({
           path,
           kind: "wrong-type",
           expected: this.short(target),
@@ -643,13 +899,18 @@ export class TypeDiffer {
           this.matched++;
           continue;
         }
-        const typo = named || this.isNamedStructure(source) ? undefined : extras.find((x) => !renamed.has(x.name) && similarNames(x.name, name));
+        const similar = named || this.isNamedStructure(source) ? [] : extras.filter((x) => !renamed.has(x.name) && similarNames(x.name, name));
+        // Only call it a rename when the value would actually fit under the new name. Otherwise the two merely look alike.
+        const typo = similar.find((x) => this.ok(checker.getTypeOfSymbol(x), checker.getTypeOfSymbol(tp)));
         if (typo) {
           renamed.add(typo.name);
-          this.push({ path: join(path, typo.name), kind: "rename", expected: name, actual: this.short(checker.getTypeOfSymbol(tp)), source: locOf(typo), target: locOf(tp) });
+          this.report({ path: join(path, typo.name), kind: "rename", expected: name, actual: this.short(checker.getTypeOfSymbol(tp)), source: locOf(typo), target: locOf(tp) });
           continue;
         }
-        this.push({ path: propPath, kind: "missing", expected: this.short(checker.getTypeOfSymbol(tp)), target: locOf(tp) });
+        // Read from the value the reader's code supplies; inside a callback parameter the roles are the other way round.
+        const elsewhere = this.inputs ? undefined : soleLocation(this.program, source, target, tp);
+        const alternatives = elsewhere && [{ ...elsewhere, path: path ? `${path}.${elsewhere.path}` : elsewhere.path }];
+        this.report({ path: propPath, kind: "missing", expected: this.short(checker.getTypeOfSymbol(tp)), target: locOf(tp), ...(alternatives ? { alternatives } : {}), ...(similar.length ? { lookalikes: similar.map((x) => x.name) } : {}) });
         continue;
       }
       const expected = checker.getTypeOfSymbol(tp);
@@ -666,8 +927,7 @@ export class TypeDiffer {
       this.node = outerNode;
     }
 
-    // A fresh object literal also gets TypeScript's excess-property check, which it only runs after everything above is fixed.
-    if ((source as ts.ObjectType).objectFlags & ts.ObjectFlags.FreshLiteral) this.reportUnknownProps(source, target, path, renamed);
+    this.reportExcessProps(source, target, path, renamed);
 
     // Index signatures (Record<string, X>, { [k: string]: X }): every source property must fit.
     for (const info of checker.getIndexInfosOfType(target)) {
@@ -684,6 +944,11 @@ export class TypeDiffer {
   }
 }
 
+/** How many separate problems a row stands for. */
+export const weight = (i: Issue) => (i.union?.members.length ?? 1) * (i.within?.members.length ?? 1);
+
+const memberLabels = (i: Issue) => [...(i.union?.members ?? []), "/", ...(i.within?.members ?? [])].map((m) => (typeof m === "string" ? m : m.label));
+
 /**
  * Libraries like zod carry the same data under phantom fields (_type, _output, _input). Show each problem once,
  * as if the schema were the plain type, instead of three or four times.
@@ -695,7 +960,7 @@ function collapsePhantoms(issues: Issue[]): Issue[] {
   const out: Issue[] = [];
   for (const i of issues) {
     const path = i.path.replace(PHANTOM, "");
-    const key = `${path.replace(/<[^>]*>/g, "")}|${i.kind}|${i.expected}|${i.actual}`; // Output vs Input of the same schema say the same thing
+    const key = `${path.replace(/<[^>]*>/g, "")}|${i.kind}|${i.expected}|${i.actual}|${memberLabels(i).join()}`; // Output vs Input of the same schema say the same thing
     if (seen.has(key)) continue;
     seen.add(key);
     out.push({ ...i, path });
@@ -733,12 +998,24 @@ function mergeRenames(issues: Issue[]): Issue[] {
   return out;
 }
 
+/** A look-alike already named on the "missing" row is not repeated on its own row. */
+function dropEchoedNotes(issues: Issue[]): Issue[] {
+  return issues.map((i) => {
+    const wanted = i.kind === "unknown-prop" ? /^similar name: "([^"]+)"/.exec(i.note ?? "")?.[1] : undefined;
+    const name = i.path.slice(i.path.lastIndexOf(".") + 1);
+    const parent = i.path.slice(0, i.path.lastIndexOf(".") + 1);
+    if (!wanted || !issues.some((m) => m.kind === "missing" && m.path === parent + wanted && m.lookalikes?.includes(name))) return i;
+    const { note: _echo, ...rest } = i;
+    return rest;
+  });
+}
+
 function finish(issues: Issue[]): Issue[] {
-  return mergeRenames(collapsePhantoms(issues));
+  return dropEchoedNotes(mergeRenames(collapsePhantoms(issues)));
 }
 
 /** Names that are plausibly the same property typed differently: one contains the other, or a small edit distance. */
-function similarNames(a: string, b: string): boolean {
+export function similarNames(a: string, b: string): boolean {
   const x = a.toLowerCase(), y = b.toLowerCase();
   if (x === y) return true;
   if (x.length >= 3 && y.length >= 3 && (x.includes(y) || y.includes(x))) return true;

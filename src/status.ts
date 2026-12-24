@@ -17,24 +17,29 @@ export function fileState(shown: number, explained: number, errors: number): Fil
 
 const s = (n: number) => (n === 1 ? "" : "s");
 
-export function statusText(state: FileState): { text: string; tooltip: string } {
+/** The status bar speaks up only when there is something to open or something broke. Every other state is in `languageStatus`. */
+export function statusText(state: FileState, onError = false): { text: string; tooltip: string } | undefined {
+  // A tall TypeScript message can push everything else out of the hover; this stays in view and says where to go.
+  if (onError && state.kind === "listed") return { text: "$(search) TypeTangle: Open comparison", tooltip: "Open the comparison for the error under the cursor" };
+  if (state.kind === "listed") return { text: `$(search) TypeTangle: ${state.count} error${s(state.count)} explained`, tooltip: "Open comparison" };
+  if (state.kind === "failed") return { text: "$(warning) TypeTangle: check failed", tooltip: "TypeTangle could not analyse this file. See the TypeTangle output channel." };
+  return undefined;
+}
+
+/** The entry in VS Code's language status menu (the `{}` beside "TypeScript"): always there, so quiet never looks broken. */
+export function languageStatus(state: FileState): { text: string; detail: string; action: "open" | "example" } {
+  const on = "TypeTangle is on";
   switch (state.kind) {
     case "listed":
-      return { text: `$(search) TypeTangle: ${state.count} explained`, tooltip: "Open the TypeTangle panel" };
+      return { text: on, detail: `${state.count} error${s(state.count)} explained`, action: "open" };
     case "simple":
-      return {
-        text: "$(info) TypeTangle: TS message covers it",
-        tooltip: `${state.count} error${s(state.count)} with a single difference, which TypeScript's own message already states. Set typetangle.minDifferences to 1 to show ${state.count === 1 ? "it" : "them"} anyway.`,
-      };
+      return { text: on, detail: `TypeScript's message is enough for ${state.count === 1 ? "the error" : `the ${state.count} errors`} here`, action: "example" };
     case "unsupported":
-      return {
-        text: "$(circle-slash) TypeTangle: not explained",
-        tooltip: `This file has ${state.errors} TypeScript error${s(state.errors)} that TypeTangle doesn't explain. See the Problems panel.`,
-      };
+      return { text: on, detail: `${state.errors} error${s(state.errors)} here TypeTangle doesn't explain`, action: "example" };
     case "clean":
-      return { text: "$(check) TypeTangle", tooltip: "No type errors in this file" };
+      return { text: on, detail: "No type errors in this file", action: "example" };
     case "failed":
-      return { text: "$(warning) TypeTangle: check failed", tooltip: "TypeTangle could not analyse this file. See the TypeTangle output channel." };
+      return { text: "TypeTangle: check failed", detail: "See the TypeTangle output channel", action: "example" };
   }
 }
 
@@ -42,7 +47,7 @@ export function statusText(state: FileState): { text: string; tooltip: string } 
 export function emptyNote(state: FileState): string {
   switch (state.kind) {
     case "simple":
-      return "TypeScript's own message already states the difference in";
+      return "Nothing to add to TypeScript's messages in";
     case "unsupported":
       return "There are type errors TypeTangle doesn't explain (see Problems) in";
     case "failed":
