@@ -824,11 +824,7 @@ export class TypeDiffer {
     const absent = known.filter((k) => !sourceNames.has(k));
     for (const sp of this.checker.getPropertiesOfType(source)) {
       if (known.includes(sp.name) || skip.has(sp.name) || this.isIndexed(target, sp.name)) continue;
-      const lower = sp.name.toLowerCase();
-      const pool = absent.length ? absent : known;
-      const contained = pool.find((k) => k.length >= 3 && lower.length >= 3 && (lower.includes(k.toLowerCase()) || k.toLowerCase().includes(lower)));
-      const near = pool.filter((k) => similarNames(sp.name, k)).map((k) => ({ k, d: editDistance(k.toLowerCase(), lower) })).sort((a, b) => a.d - b.d)[0];
-      const hint = contained ?? near?.k;
+      const hint = closestName(sp.name, absent.length ? absent : known);
       this.report({
         path: join(path, sp.name),
         kind: "unknown-prop",
@@ -991,7 +987,8 @@ export class TypeDiffer {
           this.matched++;
           continue;
         }
-        const similar = named || this.isNamedStructure(source) ? [] : extras.filter((x) => !renamed.has(x.name) && similarNames(x.name, name));
+        // The methods every array has are nobody's misspelling.
+        const similar = named || this.isNamedStructure(source) || checker.isArrayType(source) || checker.isTupleType(source) ? [] : extras.filter((x) => !renamed.has(x.name) && similarNames(x.name, name));
         // Only call it a rename when the value would actually fit under the new name. Otherwise the two merely look alike.
         const typo = similar.find((x) => this.ok(checker.getTypeOfSymbol(x), checker.getTypeOfSymbol(tp)));
         if (typo) {
@@ -1131,6 +1128,14 @@ function finish(issues: Issue[], differ: TypeDiffer): Issue[] {
 }
 
 /** Names that are plausibly the same property typed differently: one contains the other, or a small edit distance. */
+/** The known name an unknown one was probably meant to be, if any is alike. */
+export function closestName(name: string, pool: string[]): string | undefined {
+  const lower = name.toLowerCase();
+  const contained = pool.find((k) => k.length >= 3 && lower.length >= 3 && (lower.includes(k.toLowerCase()) || k.toLowerCase().includes(lower)));
+  const near = pool.filter((k) => similarNames(name, k)).map((k) => ({ k, d: editDistance(k.toLowerCase(), lower) })).sort((a, b) => a.d - b.d)[0];
+  return contained ?? near?.k;
+}
+
 export function similarNames(a: string, b: string): boolean {
   const x = a.toLowerCase(), y = b.toLowerCase();
   if (x === y) return true;

@@ -1,6 +1,6 @@
 import path from "node:path";
 import ts from "typescript";
-import { TypeDiffer, contextKey, join, locOf, type DiffResult, type Issue, type Loc } from "./diff.ts";
+import { TypeDiffer, closestName, contextKey, join, locOf, type DiffResult, type Issue, type Loc } from "./diff.ts";
 import { toldBy, type Told } from "./native.ts";
 import { describeObject, missingProperty, propertyAccessAt, type ObjectInfo, type PropertyAccess } from "./property.ts";
 import { contextText, headline, kindText, plainTitle, matchedPhrase, ordered, pathLabel, plainDetail, type Row, reportExtras, sitesPhrase, wrapList, type Seg } from "./render.ts";
@@ -181,7 +181,9 @@ function subjectOf(program: ts.Program, anchor: ts.Node): Subject | undefined {
     const last = params[params.length - 1]?.valueDeclaration;
     const rest = !!last && ts.isParameter(last) && !!last.dotDotDotToken && index >= params.length - 1;
     const decl = rest ? last : params[index]?.valueDeclaration;
-    const param = decl && ts.isParameter(decl) && ts.isIdentifier(decl.name) && decl.name.text !== "this" ? decl.name.text : undefined;
+    // `dispatch(...args: [action])` takes one argument, which has no name of its own.
+    const fixed = rest && checker.isTupleType(checker.getTypeOfSymbol(params[params.length - 1]!));
+    const param = !fixed && decl && ts.isParameter(decl) && ts.isIdentifier(decl.name) && decl.name.text !== "this" ? decl.name.text : undefined;
     const name = param === undefined ? `argument ${index + 1}` : rest ? `${param}[${index - (params.length - 1)}]` : param;
     const fn = oneLine(p.expression.getText(), 40);
     return { kind: "argument", name, title: [...(param === undefined ? [`argument ${index + 1}`] : ["argument ", { code: name, ...linkedTo(decl && !program.isSourceFileDefaultLibrary(decl.getSourceFile()) ? nodeLoc((decl as ts.ParameterDeclaration).name) : undefined) }]), " of ", { code: fn, ...linkedTo(declarationOf(program, p.expression)) }], code: oneLine(p.getText(), 90) };
@@ -265,6 +267,7 @@ function resolvePair(program: ts.Program, node: ts.Node): Pair | undefined {
     const propsType = checker.getTypeOfSymbolAtLocation(param, jsx);
     const attrs = jsx.attributes.properties;
     const seen = new Set<string>();
+    const unknown: ts.JsxAttribute[] = [];
     const parts: { source: ts.Type; target: ts.Type; path: string; sourceSym?: ts.Symbol; targetSym?: ts.Symbol; node?: ts.Expression }[] = [];
     for (const [index, a] of attrs.entries()) {
       if (!ts.isJsxAttribute(a)) continue;
@@ -273,7 +276,10 @@ function resolvePair(program: ts.Program, node: ts.Node): Pair | undefined {
       // A later spread may replace this value, so blaming the attribute could be wrong. Stay quiet about it.
       if (attrs.slice(index + 1).some((later) => ts.isJsxSpreadAttribute(later) && mayProvide(checker, later.expression, name))) continue;
       const prop = checker.getPropertyOfType(propsType, name);
-      if (!prop) continue;
+      if (!prop) {
+        if (isUnknownProp(checker, jsx, propsType, name)) unknown.push(a);
+        continue;
+      }
       // The checker gives string-literal and bare (`<X disabled />`) attributes no type of their own, but types the name node.
       const expr = a.initializer && ts.isJsxExpression(a.initializer) ? a.initializer.expression : undefined;
       if (a.initializer && ts.isJsxExpression(a.initializer) && !expr) continue;
@@ -287,14 +293,17 @@ function resolvePair(program: ts.Program, node: ts.Node): Pair | undefined {
       TypeDiffer.runMany(program, parts, (differ) =>
         hasSpread
           ? []
-          : checker
-              .getPropertiesOfType(propsType)
-              .filter((p) => !(p.flags & ts.SymbolFlags.Optional) && !seen.has(p.name) && !(p.name === "children" && hasChildren))
-              .map((p): Issue => {
-                const type = checker.getTypeOfSymbolAtLocation(p, jsx);
-                const target = locOf(p);
-                return { path: p.name, kind: "missing", expected: differ.short(type), types: { expected: [type] }, ...(target ? { target } : {}) };
-              }),
+          : [
+              ...unknown.map((a) => unknownProp(checker, propsType, a, seen, differ)),
+              ...checker
+                .getPropertiesOfType(propsType)
+                .filter((p) => !(p.flags & ts.SymbolFlags.Optional) && !seen.has(p.name) && !(p.name === "children" && hasChildren))
+                .map((p): Issue => {
+                  const type = checker.getTypeOfSymbolAtLocation(p, jsx);
+                  const target = locOf(p);
+                  return { path: p.name, kind: "missing", expected: differ.short(type), types: { expected: [type] }, ...(target ? { target } : {}) };
+                }),
+            ],
       );
     return { anchor: jsx, source: propsType, target: propsType, root: "", run };
   }
@@ -315,6 +324,32 @@ function resolvePair(program: ts.Program, node: ts.Node): Pair | undefined {
     if (target) return { anchor: expr, source: checker.getTypeAtLocation(expr), target, root: "" };
   }
   return undefined;
+}
+
+/**
+ * An attribute the component does not take. TypeScript says so only once every other attribute fits, so it is easily
+ * missed. Like TypeScript: a name with a dash always passes, one variant that has it is enough, and what JSX itself allows
+ * everywhere (`key`, or `css` where a library adds it) is part of the contextual type.
+ */
+function isUnknownProp(checker: ts.TypeChecker, jsx: ts.JsxOpeningLikeElement, props: ts.Type, name: string): boolean {
+  const whole = checker.getContextualType(jsx.attributes);
+  if (name.includes("-") || !whole || checker.getPropertyOfType(whole, name)) return false;
+  const members = props.isUnion() ? props.types : [props];
+  return members.every((m) => !!(m.flags & (ts.TypeFlags.Object | ts.TypeFlags.Intersection)) && !m.getStringIndexType() && !m.getProperty(name));
+}
+
+function unknownProp(checker: ts.TypeChecker, props: ts.Type, a: ts.JsxAttribute, given: Set<string>, differ: TypeDiffer): Issue {
+  const name = a.name.getText();
+  const known = props.getProperties().map((p) => p.name).filter((p) => !given.has(p));
+  const hint = closestName(name, known);
+  const expr = a.initializer && ts.isJsxExpression(a.initializer) ? a.initializer.expression : undefined;
+  const value = checker.getTypeAtLocation(expr ?? a.name);
+  const source = locOf({ declarations: [a] } as unknown as ts.Symbol);
+  return {
+    path: name, kind: "unknown-prop", expected: differ.short(props), types: { expected: [props] },
+    ...(hint ? { hint: { name: hint, fits: checker.isTypeAssignableTo(value, checker.getTypeOfSymbol(props.getProperty(hint)!)) } } : {}),
+    ...(source ? { source } : {}),
+  };
 }
 
 /** `return value` against the function's declared (or contextual) return type. */

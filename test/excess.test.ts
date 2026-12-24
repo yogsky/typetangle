@@ -4,7 +4,7 @@ import path from "node:path";
 import ts from "typescript";
 import { afterAll, describe, expect, it } from "vitest";
 import { formatReport, type Explained } from "../src/explain.ts";
-import { headline, hoverMarkdown, panelHtml, worthShowing } from "../src/render.ts";
+import { headline, hoverMarkdown, panelHtml, plainTitle, summarize, worthShowing } from "../src/render.ts";
 import { Session } from "../src/session.ts";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tt-excess-"));
@@ -175,4 +175,69 @@ describe("how much of a union fails", () => {
     expect(headline(status('"a" | "b" | "c"', '"a"'))).toBe("2 of 3 members incompatible");
     expect(headline(status('"a" | "b" | "c"', "number"))).toBe("1 mismatch");
   });
+});
+
+/** TypeScript names an unknown attribute only when everything else on the element fits. So: ask it about the attribute alone. */
+describe("props a component does not take", () => {
+  const HEAD = `import type { ReactNode } from "react";
+declare module "react" { interface Attributes { css?: string } }
+interface P { size: number; loading?: boolean; children?: ReactNode }
+declare function Plain(p: P): null;
+declare function Either(p: { size: number; href: string } | { size: number; onPress?: () => void }): null;
+declare function Open(p: { size: number; [k: string]: unknown }): null;
+declare function Loose(p: any): null;
+declare function Empty(p: {}): null;
+declare function Generic<T extends { size: unknown }>(p: T): null;
+declare const more: { other: 1 };
+`;
+  const check = (jsx: string) => {
+    const file = path.join(process.cwd(), "test/fixtures", `virtual-${n++}.tsx`); // next to real files, so that React's types resolve
+    const scratch = new Session();
+    scratch.setText(file, `${HEAD}export const x = ${jsx};\n`);
+    return scratch.explain(file).flatMap((e) => e.result.issues.map((i) => `${i.path}|${i.kind}${i.hint ? `|${i.hint.name}` : ""}`));
+  };
+  const options: ts.CompilerOptions = { strict: true, jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler, target: ts.ScriptTarget.ES2022, skipLibCheck: true, noEmit: true };
+  const cases = [
+    `<Plain size={1} isLoading />`, `<Plain size={1} data-id="1" />`, `<Plain size={1} key="a" />`, `<Plain size={1} css="a" />`, `<Plain size={1} title="a" />`,
+    `<Either size={1} onPress={() => {}} />`, `<Either size={1} title="a" />`, `<Open size={1} title="a" />`, `<Loose size={1} title="a" />`, `<Empty title="a" />`,
+    `<Generic size={1} title="a" />`, `<div titel="a" />`, `<div title="a" />`, `<Plain size={1} loading>text</Plain>`,
+  ];
+  const file = path.join(process.cwd(), "test/fixtures/virtual-oracle.tsx");
+  const host = ts.createCompilerHost(options);
+  const [read, exists] = [host.getSourceFile.bind(host), host.fileExists.bind(host)];
+  const text = HEAD + cases.map((c, k) => `export const v${k} = ${c};`).join("\n");
+  host.getSourceFile = (f, ...rest) => (f === file ? ts.createSourceFile(f, text, ts.ScriptTarget.ES2022, true) : read(f, ...rest));
+  host.fileExists = (f) => f === file || exists(f);
+  const program = ts.createProgram([file], options, host);
+  const sf = program.getSourceFile(file)!;
+  const first = HEAD.split("\n").length - 1;
+  const rejected = new Set(program.getSemanticDiagnostics(sf).map((d) => sf.getLineAndCharacterOfPosition(d.start!).line - first));
+
+  it("has both kinds of cases, by TypeScript's verdict", () => {
+    expect([...rejected].sort((a, b) => a - b)).toEqual([0, 4, 6, 9, 11]);
+  });
+  it.each(cases.map((c, k) => [c, k] as const))("%s", (jsx, k) => {
+    // The same attribute next to a wrong one, where TypeScript does not mention it.
+    const hidden = check(jsx.replace(/size=\{1\}/, "size={undefined}")).filter((r) => r.includes("unknown-prop"));
+    expect(hidden.length > 0).toBe(rejected.has(k));
+  });
+  it("suggests the new name, and stays quiet about attributes next to a spread", () => {
+    expect(check(`<Plain size="1" isLoading />`)).toEqual(expect.arrayContaining(["size|wrong-type", "isLoading|unknown-prop|loading"]));
+    expect(check(`<Plain size="1" isLoading {...more} />`)).toEqual(["size|wrong-type"]);
+  });
+});
+
+it("does not call the argument of a function with a tuple of arguments by an invented name", () => {
+  const [e] = explain("declare function dispatch(...args: [action: { id: number; on: boolean }]): void;\ndispatch({ id: 'a', on: 1 });");
+  expect(plainTitle(summarize(e!))).toBe("Argument 1 of dispatch · 2 mismatches");
+  const [rest] = explain("declare function add(...items: { id: number; on: boolean }[]): void;\nadd({ id: 'a', on: 1 });");
+  expect(plainTitle(summarize(rest!))).toBe("Argument items[0] of add · 2 mismatches");
+});
+
+it("never suggests an array method for a missing property", () => {
+  const [e] = explain("type LngLat = [lng: number, lat: number];\ndeclare const at: { from: LngLat; to: LngLat };\nexport const b: { from: { lat: number; lng: number }; to: string } = at;");
+  expect(JSON.stringify(e!.result.issues)).not.toMatch(/"flat"|"at"\}/);
+  expect(e!.result.issues.every((i) => !i.lookalikes)).toBe(true);
+  const [read] = explain("type LngLat = [lng: number, lat: number];\nexport const f = (p: LngLat) => p.lat;");
+  expect(read!.result.issues[0]!.alternatives!.map((a) => a.path)).toEqual(["[1]"]);
 });

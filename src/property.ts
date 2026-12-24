@@ -245,7 +245,9 @@ function alternativesFor(program: ts.Program, type: ts.Type, name: string, nativ
     checker.getTypeArguments(type).forEach((element, i) => {
       if (labels?.[i]?.name?.getText() === name) add(`[${i}]`, element, "same-name");
     });
-    return out;
+    // The label is what was meant. TypeScript's own suggestion is some array method (`lat`: "Did you mean 'flat'?").
+    const labelled = out.filter((a) => a.basis === "same-name");
+    return labelled.length ? labelled : out;
   }
   if (type.flags & PRIMITIVE || isBuiltIn(program, type)) return out;
 
