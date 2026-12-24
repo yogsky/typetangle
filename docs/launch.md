@@ -12,6 +12,8 @@ Ask:
 4. Where was it noise?
 5. Would you keep it installed next week? Why not?
 
+To measure whether the comparison is understood, rather than liked, run the 30-minute test in [usability-test.md](usability-test.md) with 8 of them.
+
 Note for each: VS Code and TypeScript versions, whether they use another error formatter. Don't count "looks cool" as a yes.
 
 ## 2. "Send me your ugliest TypeScript error"
@@ -32,7 +34,7 @@ Withdrawal: we remove published cards and tests on request; copies others alread
 **For each accepted case:** write the regression test first, fix if needed, then publish the card, including cases where TypeTangle did poorly and was fixed. Never invent a submission.
 
 ## 3. Gate before any public post
-- [ ] 0.2.0 checked in real VS Code (example command, status bar, panel)
+- [ ] 0.3.0 checked in real VS Code (example command, status bar, panel)
 - [ ] Real recording made (see RECORDING.md)
 - [ ] No open tester report of a wrong result
 
