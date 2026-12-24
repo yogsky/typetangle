@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- A prop the component does not take (`isLoading` after it became `loading`) is now listed next to the element's other mismatches. TypeScript mentions it only once everything else fits.
+- Array methods are no longer suggested for a missing property, as in "Did you mean flat?" for `lat` on a `[lng, lat]` pair.
+- The line next to a missing nested property is that of the object it is missing from, not of the outermost one.
+- What you pass to a reducer's `dispatch` is called "argument 1", not `args[0]`.
+- A similar name is a question everywhere ("Did you mean …?"), no longer a "likely typo".
+- New [examples](https://github.com/yogsky/typetangle/tree/main/examples) from everyday work: an API, a schema or a component changed, and the code around it did not. "Try an example" and the images follow.
+
 ## 0.3.0
 
 The comparison is rebuilt around one question: what does my code have, and what is expected?

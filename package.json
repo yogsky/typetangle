@@ -30,7 +30,7 @@
     "zod": "^4.6.7"
   },
   "displayName": "TypeTangle - Untangle TypeScript type errors",
-  "description": "Understand complex TypeScript errors without reading walls of text: every mismatch, Actual next to Expected.",
+  "description": "Understand complex TypeScript errors without reading walls of text: what your code has, next to what is expected.",
   "version": "0.3.0",
   "publisher": "EdenViz",
   "engines": {
@@ -61,7 +61,8 @@
         {
           "type": "webview",
           "id": "typetangle.panel",
-          "name": "Comparison"
+          "name": "Comparison",
+          "icon": "$(search)"
         }
       ]
     },
@@ -116,7 +117,6 @@
     "diff",
     "assignability",
     "react",
-    "zod",
     "hover",
     "vscode-extension",
     "developer-tools",
