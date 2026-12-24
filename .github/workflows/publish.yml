@@ -1,4 +1,4 @@
-# Publishes to the VS Code Marketplace when a version tag is pushed:
+# Publishes to the VS Code Marketplace and Open VSX when a version tag is pushed:
 #   git tag v0.3.0 && git push origin v0.3.0
 # Signs in with Trusted Publishing (OIDC), so there is no token to store. See DEVELOPING.md for the one-time setup.
 name: Publish
@@ -43,8 +43,8 @@ jobs:
           path: typetangle.vsix
           if-no-files-found: error
 
-  # Apart from the tests, so that only this job can ask for a Marketplace credential.
-  publish:
+  # Apart from the tests, so that only these jobs can ask for a credential. Two jobs, so that one can be re-run without the other.
+  marketplace:
     needs: package
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -62,3 +62,22 @@ jobs:
         with:
           name: vsix
       - run: npx vsce publish --oidc --packagePath typetangle.vsix
+
+  open-vsx:
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: marketplace
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+      - uses: actions/download-artifact@v4
+        with:
+          name: vsix
+      - run: npx ovsx publish --trusted-publishing --packagePath typetangle.vsix
