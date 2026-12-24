@@ -29,8 +29,8 @@
     "zod": "^4.6.7"
   },
   "displayName": "TypeTangle - Untangle TypeScript type errors",
-  "description": "Turn nested type errors into readable paths: what's missing, what's mismatched, and what was expected.",
-  "version": "0.2.3",
+  "description": "Understand complex TypeScript errors without reading walls of text: every mismatch, Actual next to Expected.",
+  "version": "0.3.0",
   "publisher": "EdenViz",
   "engines": {
     "vscode": "^1.90.0"
