@@ -180,3 +180,16 @@ findings, not members. Missing properties (TS2339 / TS2551, `src/property.ts`) a
     npm run package     # builds typetangle.vsix
     npm run stress      # huge generated types with a known set of mistakes
     npm run smoke       # real bundle against a fake vscode
+
+## Releasing
+
+1. Set the version in `package.json` and `package-lock.json`, and add its heading to `CHANGELOG.md` (`## 0.3.0`).
+2. Push `main` and wait for CI. The Marketplace page loads its pictures from there.
+3. `git tag v0.3.0 && git push origin v0.3.0`
+
+`.github/workflows/publish.yml` checks that the tag, version, changelog and `main` agree, runs every check, and publishes the package it tested.
+
+One-time setup, no token involved:
+
+* GitHub, Settings > Environments: create `marketplace`. Add yourself under "Required reviewers" to approve each release by hand, and allow only `v*` tags.
+* [Marketplace](https://marketplace.visualstudio.com/manage), publisher EdenViz > Trusted Publishing > Create: owner `yogsky`, repository `typetangle`, workflow `publish.yml`, environment `marketplace`.

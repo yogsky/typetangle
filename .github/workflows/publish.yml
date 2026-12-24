@@ -1,0 +1,64 @@
+# Publishes to the VS Code Marketplace when a version tag is pushed:
+#   git tag v0.3.0 && git push origin v0.3.0
+# Signs in with Trusted Publishing (OIDC), so there is no token to store. See DEVELOPING.md for the one-time setup.
+name: Publish
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: The tag is this version, and on main
+        run: |
+          test "$GITHUB_REF_NAME" = "v$(node -p 'require("./package.json").version')"
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+          grep -qxF "## ${GITHUB_REF_NAME#v}" CHANGELOG.md
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run package
+      - run: npm run smoke
+      - run: npm run stress
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vsix
+          path: typetangle.vsix
+          if-no-files-found: error
+
+  # Apart from the tests, so that only this job can ask for a Marketplace credential.
+  publish:
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: marketplace
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+      - uses: actions/download-artifact@v4
+        with:
+          name: vsix
+      - run: npx vsce publish --oidc --packagePath typetangle.vsix
