@@ -192,7 +192,7 @@ window.setState = function (s) {
   const mode = document.getElementById("mode");
   mode.className = s.mode;
   mode.innerHTML = withTT
-    ? `<div class="lbl">AFTER</div><div class="sub">All ${D.issues.length} mismatches at a glance.</div>`
+    ? `<div class="lbl">AFTER</div><div class="sub">Mismatches at a glance.</div>`
     : `<div class="lbl">BEFORE</div><div class="sub">${D.native.split("\n").length} lines. One problem revealed.</div>`;
   if (s.list) {
     const errors = D.problems.length;
