@@ -154,7 +154,7 @@ describe("suggestions", () => {
   });
   it("heads a column with one kind of lead only, and says the kind in the rows when they differ", () => {
     const head = (e: Explained) => /<span>Property<\/span><span>([^<]*)/.exec(page(e))![1];
-    expect(head(example("10-missing-property.ts", 14))).toBe("Did you mean");
+    expect(head(example("10-missing-property.ts", 14))).toBe("Did you mean?");
     expect(head(example("10-missing-property.ts", 21))).toBe("Exists at");
     const mixed = only("declare const v: { at: { x: number }; change: { total: number } }; [v.x, v.totalChange];");
     expect(head(mixed)).toBe("Where to look");

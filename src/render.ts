@@ -45,19 +45,9 @@ export const KIND_TEXT: Record<Issue["kind"], string> = {
   "wrong-type": "Wrong type",
   "maybe-undefined": "May be undefined",
   "unknown-prop": "Not expected",
-  rename: "Did you mean",
+  rename: "Similar name",
   "no-property": "Doesn't exist",
 };
-/** Lower-case wording for the end-of-line hint. */
-const KIND_INLINE: Record<Issue["kind"], string> = {
-  missing: "missing",
-  "wrong-type": "wrong type",
-  "maybe-undefined": "may be undefined",
-  "unknown-prop": "not expected",
-  rename: "likely typo",
-  "no-property": "not found",
-};
-
 /** TypeScript's own message is a wall: a chain of "Types of property ... are incompatible" lines, or just very long. */
 const isWall = (native: string) => native.split("\n").length >= 3 || native.length > 240;
 
@@ -137,7 +127,7 @@ export function sides(i: Row): { actual: Part[]; expected: Part[] } {
     case "missing":
       return { actual: ["missing"], expected: [required(i.expected)] };
     case "rename":
-      return { actual: ["unknown name"], expected: ["did you mean ", { code: i.expected, ...(at ? { at } : {}) }] };
+      return { actual: ["unknown name"], expected: ["did you mean ", { code: i.expected, ...(at ? { at } : {}) }, "?"] };
     case "unknown-prop":
       return { actual: i.actual ? [value(i.actual)] : ["supplied"], expected: i.expected === "{…}" ? ["no such property"] : ["not part of ", accepted(i.expected)] };
     default:
@@ -417,6 +407,17 @@ function tokens(text: string, names?: TypeNames): Token[] {
   return out;
 }
 
+/** Tokens that lead to the same place: a name with a definition by itself, and everything between two of those together. */
+function runs(list: Token[]): Token[][] {
+  const out: Token[][] = [];
+  for (const x of list) {
+    const last = out.at(-1);
+    if (last && !x.at && !last[0]!.at) last.push(x);
+    else out.push([x]);
+  }
+  return out;
+}
+
 /** The members that fit in `max` characters, in their own order. The ones that do not fit the target come first: they are the point. */
 function clipMembers(members: TypeMember[], max: number): { shown: TypeMember[]; hidden: number; told: boolean } {
   const keep = new Set<TypeMember>();
@@ -528,18 +529,14 @@ function typeMd(text: string, o: { names?: TypeNames | undefined; at?: Loc | und
     return style ? `<span style="${style}"${bad ? ' title="Not assignable to the expected type"' : ""}>${body}</span>` : body;
   };
   // A name goes to its definition; the rest of the type to where the property is declared.
-  const run = (list: Token[], bad: boolean) => {
-    let out = "";
-    for (let k = 0; k < list.length; ) {
-      const own = list[k]!.at;
-      let end = k + 1;
-      if (!own) while (end < list.length && !list[end]!.at) end++;
-      const inner = list.slice(k, end).map((x) => piece(x, bad)).join("");
-      out += own ? linked(inner, own, "Go to definition") : linked(inner, o.at, "Go to declaration");
-      k = end;
-    }
-    return out;
-  };
+  const run = (list: Token[], bad: boolean) =>
+    runs(list)
+      .map((some) => {
+        const own = some[0]!.at;
+        const inner = some.map((x) => piece(x, bad)).join("");
+        return own ? linked(inner, own, "Go to definition") : linked(inner, o.at, "Go to declaration");
+      })
+      .join("");
   const body = o.members
     ? o.members.shown.map((m) => run(tokens(m.text, o.names), m.fails)).join(mdRaw(" | ")) + (o.members.hidden ? mdRaw(` | …(+${o.members.hidden})`) : "")
     : run(all, false);
@@ -566,7 +563,7 @@ function sideMd(i: Row, parts: Part[], max: number): { md: string; told: boolean
 const contextMd = (c: Context) => c.map((x) => (typeof x === "string" ? mdEsc(x) : linked(code(x.code, 100), x.at, "Go to this property"))).join("");
 
 /** Where this is in the reader's code. For something missing, that is the property it is missing from. */
-const mineLoc = (i: Issue) => (i.input ? i.target : i.source) ?? i.parent?.source;
+const mineLoc = (i: Issue) => (i.input ? i.target : i.source) ?? i.trail?.filter((s) => s.mine).pop()?.mine ?? i.parent?.source;
 /** The reader's own code first: that is what they came to change. The other side only when there is nothing else. */
 const ownLoc = (i: Issue) => mineLoc(i) ?? (i.input ? i.source : i.target);
 
@@ -838,8 +835,8 @@ export function inlineText(e: Explained, max = 2): string {
   if (issues.length <= max || e.object) return clip(`${headline(e)}: ${names}`, 110);
   // Many problems: the kinds are what an end-of-line hint can say; the names are in the hover.
   const counts = new Map<string, number>();
-  for (const i of issues) counts.set(KIND_INLINE[i.kind], (counts.get(KIND_INLINE[i.kind]) ?? 0) + 1);
-  return `${headline(e)}: ${[...counts].map(([k, n]) => `${n} ${k}`).join(", ")}`;
+  for (const i of issues) counts.set(KIND_TEXT[i.kind], (counts.get(KIND_TEXT[i.kind]) ?? 0) + 1);
+  return `${headline(e)}: ${[...counts].map(([k, n]) => `${n} ${k.toLowerCase()}`).join(", ")}`;
 }
 
 // ---------------------------------------------------------------- titles
@@ -875,9 +872,8 @@ function titleFor(e: Explained, i: Issue): Seg[] {
     case "maybe-undefined":
       return [name, ` may be ${nullishWord(i)}`];
     case "unknown-prop":
-      return [name, " isn't expected"];
     case "rename":
-      return [name, " looks misspelled"];
+      return [name, " isn't expected"];
     default:
       return [name, " has the wrong type"];
   }
@@ -952,17 +948,15 @@ function typeHtml(text: string, names?: TypeNames, at?: Loc): string {
   const list = tokens(text, names);
   const piece = (x: Token) => (x.tone ? `<span class="t-${x.tone}">${typeBreaks(x.text)}</span>` : typeBreaks(x.text));
   if (!at && !list.some((x) => x.at)) return list.map(piece).join("");
-  let out = "";
-  for (let k = 0; k < list.length; ) {
-    const own = list[k]!.at;
-    let end = k + 1;
-    if (!own) while (end < list.length && !list[end]!.at) end++;
-    const run = list.slice(k, end);
-    const said = run.map((x) => x.text).join("");
-    out += own ? gotoLink(own, run.map(piece).join(""), "goto type", "Go to definition", `${said}, go to definition`) : /\w/.test(said) ? gotoLink(at, run.map(piece).join(""), "goto type", "Go to declaration", `${said}, go to declaration`) : run.map(piece).join("");
-    k = end;
-  }
-  return out;
+  return runs(list)
+    .map((run) => {
+      const own = run[0]!.at;
+      const inner = run.map(piece).join("");
+      const said = run.map((x) => x.text).join("");
+      if (own) return gotoLink(own, inner, "goto type", "Go to definition", `${said}, go to definition`);
+      return /\w/.test(said) ? gotoLink(at, inner, "goto type", "Go to declaration", `${said}, go to declaration`) : inner;
+    })
+    .join("");
 }
 const typeCode = (t: string, names?: TypeNames, at?: Loc) => `<code>${typeHtml(t, names, at)}</code>`;
 
@@ -1052,7 +1046,7 @@ function compared(i: Row, o: { shared: string | undefined; id: string }): Compar
     else if (u.members.length === 1) beside = `<span class="note">${chip(u.members[0]!)} ${i.input ? "is not accepted" : "is incompatible"}</span>`;
     else beside = `<span class="note">${html(unionNote(i))}:</span>${chips(u.members)}`;
   } else if (i.union && !partly(i) && !i.union.name && (i.input ? needs : has).cut.length) beside = behind(`all ${i.members?.length ?? i.union.size} members`, chips(i.union.members));
-  else if (!more && [...has.cut, ...needs.cut].some((t) => !i.union?.name || !t.startsWith(`${i.union.name} = `))) beside = behind("whole type", [...has.cut, ...needs.cut].map((t) => `<div>${typeCode(t, { ...i.names?.actual, ...i.names?.expected })}</div>`).join(""));
+  else if ([...has.cut, ...needs.cut].some((t) => !i.union?.name || !t.startsWith(`${i.union.name} = `))) beside = behind("whole type", [...has.cut, ...needs.cut].map((t) => `<div>${typeCode(t, { ...i.names?.actual, ...i.names?.expected })}</div>`).join(""));
   if (i.within && !i.when && i.within.members.length < i.within.size && i.within.members.length > 1 && !variantNames(i.within) && !more) beside += behind(html(`In ${unionPhrase(i.within)}`), chips(i.within.members));
   const place = locationOf(i);
   const where = place ? `<span class="note">Exists at ${typeLink(place.path, place.loc, "Go to this property")}</span>` : "";
@@ -1126,17 +1120,17 @@ function propertyCard(item: PanelItem): string {
   const guessed = (i: Issue) => (i.alternatives ?? []).filter((a) => a.basis !== "same-name");
   // A heading may speak for the whole column only when everything in it is of one kind: checked places, or guesses.
   const all = e.result.issues;
-  const column = all.every((i) => real(i).length && !guessed(i).length && !i.onMembers) ? "Exists at" : all.every((i) => guessed(i).length && !real(i).length && !i.onMembers) ? "Did you mean" : "Where to look";
+  const column = all.every((i) => real(i).length && !guessed(i).length && !i.onMembers) ? "Exists at" : all.every((i) => guessed(i).length && !real(i).length && !i.onMembers) ? "Did you mean?" : "Where to look";
   const said = single ? "" : column;
   const places = (list: Alternative[]) => {
     const differ = new Set(list.map((a) => a.type)).size > 1; // otherwise the type is one more thing to read that decides nothing
     return list.map((a) => `<span class="place">${gotoLink(a.loc, `<code title="${html(a.type)}">${wbr(a.path)}</code>`, "goto type", `Go to this property: ${a.type}`)}${differ ? ` <span class="dim">${typeCode(a.type)}</span>` : ""}</span>`).join('<span class="dim"> or </span>');
   };
   const found = (i: Issue) => {
-    const lead = (basis: Alternative["basis"]) => (said === ALTERNATIVE_LEAD[basis] ? "" : `<span class="dim">${ALTERNATIVE_LEAD[basis]} </span>`);
+    const lead = (basis: Alternative["basis"]) => (said.replace("?", "") === ALTERNATIVE_LEAD[basis] ? "" : `<span class="dim">${ALTERNATIVE_LEAD[basis]} </span>`);
     const [there, maybe] = [real(i), guessed(i)];
     const alternatives =
-      (there.length ? `<span class="alt">${lead("same-name")}${places(there)}</span>` : "") + (maybe.length ? `<span class="alt">${lead("similar-name")}${places(maybe)}<span class="dim">?</span></span>` : "");
+      (there.length ? `<span class="alt">${lead("same-name")}${places(there)}</span>` : "") + (maybe.length ? `<span class="alt">${lead("similar-name")}${places(maybe)}${said === "Did you mean?" ? "" : `<span class="dim">?</span>`}</span>` : "");
     const m = i.onMembers;
     const members = !m ? "" : m.when ? `<span class="alt"><span class="dim">Exists when </span>${conditionHtml(whenText(m.when))}</span>` : `<span class="alt"><span class="dim">Only on </span>${m.has.map((x) => typeCode(x)).join(", ")}</span><span class="alt dim">not on ${m.lacks.map((x) => typeCode(x)).join(", ")}</span>`;
     const uses = i.uses && i.uses.length > 1 ? `<span class="note">used on ${i.uses.map((u) => lineButton({ file: e.fileName, start: u.start }, u.line, `L${u.line}`, "goto site")).join(" ")}</span>` : "";
@@ -1242,7 +1236,7 @@ function compareCard(group: PanelItem[], uid: () => string): string {
     const links = new Map<number, string>();
     group.forEach((g, n) => {
       const other = others[n]![k]!;
-      const loc = other.source ?? other.parent?.source;
+      const loc = mineLoc(other);
       const line = loc && lineAt && loc.file === e.fileName ? lineAt(loc) : undefined;
       if (loc && line !== undefined && line !== g.explained.line) links.set(line, lineButton(loc, line, `L${line}`, "goto rl"));
     });

@@ -234,6 +234,14 @@ it("does not call the argument of a function with a tuple of arguments by an inv
   expect(plainTitle(summarize(rest!))).toBe("Argument items[0] of add · 2 mismatches");
 });
 
+it("links a missing nested property to the object it is missing from", () => {
+  const source = "interface Have {\n  a: {\n    b: { x: 1 };\n  };\n}\ndeclare const have: Have;\nexport const want: { a: { b: { x: 1; y: 2; z: 3 } } } = have;";
+  const [e] = explain(source);
+  const html = panelHtml([{ explained: e!, codeLine: "", active: false, index: 0, lineAt: (loc) => source.slice(0, loc.start).split("\n").length }], "x.ts");
+  expect(html).toContain(">L3<");
+  expect(html).not.toContain(">L2<");
+});
+
 it("never suggests an array method for a missing property", () => {
   const [e] = explain("type LngLat = [lng: number, lat: number];\ndeclare const at: { from: LngLat; to: LngLat };\nexport const b: { from: { lat: number; lng: number }; to: string } = at;");
   expect(JSON.stringify(e!.result.issues)).not.toMatch(/"flat"|"at"\}/);
